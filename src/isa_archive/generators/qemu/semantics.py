@@ -1,13 +1,10 @@
-"""Per-instruction QEMU semantics: behavior → C/TCG, plus the Jinja env and the
+"""Per-instruction QEMU semantics: behavior → C/TCG, plus the
 pre-flight validation that runs every instruction through the translators."""
-from ...compiler.behavior import BehaviorIR
 from ...compiler.backends import QemuCBackend, QemuTCGBackend
-from ...compiler.utils import (build_reg_maps, instruction_pattern, constraint_to_c,
-                               csr_map, build_csr_info, build_trap_info, build_regfile_shapes,
-                               build_regfile_attrs, compute_decode_fields)
+from ...compiler.utils import (instruction_pattern, constraint_to_c, build_csr_info,
+                               build_trap_info, compute_decode_fields)
 from ...models.enums import FieldRole
 from ...models.scalar_types import of_register
-from ..base import make_jinja_env
 from .word import _guest_word, _regfile_storage
 
 
@@ -26,13 +23,8 @@ def _instr_qemu_info(instr, isa_reg, storage: dict[str, dict]) -> dict:
     schema = isa_reg.schemas.get(instr.spec.schema_name)
     if schema is None:
         raise ValueError(f"references unknown schema '{instr.spec.schema_name}'")
-    reg_map, var_widths = build_reg_maps(schema, isa_reg)
-
-    ir = BehaviorIR(instr.spec.behavior, register_map=reg_map, var_widths=var_widths,
-                    operands=isa_reg.operands, csrs=csr_map(isa_reg),
-                    regfile_shapes=build_regfile_shapes(isa_reg),
-                    regfile_attrs=build_regfile_attrs(isa_reg),
-                    behavior_funcs=isa_reg.behavior_funcs)
+    ir = isa_reg.behavior_ir(instr)
+    reg_map = ir.register_map
 
     wide_files = sorted({reg_map[v] for v in ir.used_vars
                          if v in reg_map and storage[reg_map[v]]["storage_bits"] is None})
@@ -70,8 +62,6 @@ def _instr_qemu_info(instr, isa_reg, storage: dict[str, dict]) -> dict:
         addr_mask=word["xlen_mask"],
         csr_info=build_csr_info(isa_reg),
         trap_info=build_trap_info(isa_reg),
-        regfile_shapes=build_regfile_shapes(isa_reg),
-        regfile_attrs=build_regfile_attrs(isa_reg),
     )
     tcg_code = QemuTCGBackend(ir).translate(xlen=xlen, float_regs=float_regs,
                                             tcg_regfiles=tcg_files)
@@ -154,21 +144,9 @@ def _build_wide_decode_meta(isa_reg) -> list:
     return out
 
 
-def _make_qemu_env():
-    env = make_jinja_env()
-
-    def get_qemu_info(instr, isa_reg):
-        try:
-            return _instr_qemu_info(instr, isa_reg, _regfile_storage(isa_reg))
-        except ValueError as e:
-            raise ValueError(f"instruction '{instr.metadata.name}': {e}") from e
-
-    env.filters["qemu_info"] = get_qemu_info
-    return env
-
-
-def _validate_for_qemu(isa_reg) -> None:
-    """Pre-flight checks: fail with every problem listed before writing any file."""
+def _validate_for_qemu(isa_reg) -> dict:
+    """Pre-flight checks: fail with every problem listed before writing any file.
+    Returns {instruction name → info}, which the templates render from."""
     if isa_reg.xlen not in (8, 16, 32, 64, 128):
         raise ValueError(
             f"{isa_reg.name}: QEMU generation requires a power-of-two xlen of "
@@ -178,14 +156,15 @@ def _validate_for_qemu(isa_reg) -> None:
             f"PC/address space - TCG has no 128-bit guest addresses.)"
         )
     storage = _regfile_storage(isa_reg)
-    errors = []
-    for instr in isa_reg.instructions.values():
+    infos, errors = {}, []
+    for name, instr in isa_reg.instructions.items():
         try:
-            _instr_qemu_info(instr, isa_reg, storage)
+            infos[name] = _instr_qemu_info(instr, isa_reg, storage)
         except ValueError as e:
-            errors.append(f"instruction '{instr.metadata.name}': {e}")
+            errors.append(f"instruction '{name}': {e}")
     if errors:
         raise ValueError(
             f"{isa_reg.name}: QEMU generation failed for {len(errors)} "
             f"instruction(s):\n  - " + "\n  - ".join(errors)
         )
+    return infos

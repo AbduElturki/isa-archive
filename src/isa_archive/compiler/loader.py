@@ -1,7 +1,7 @@
 import yaml
 import logging
 import pathlib
-from typing import List, Dict, Any, Optional, Union
+from typing import Iterator, List, Dict, Any, Optional, Union
 
 _loader_logger = logging.getLogger("isa_archive.loader")
 from ..models import ManifestBase, Operand, Schema, Instruction, ISA, uArch, Constant, EnumDef
@@ -16,6 +16,8 @@ from .utils import (build_reg_maps, instruction_pattern, csr_map,
                     build_regfile_shapes, build_regfile_attrs)
 
 MAX_YAML_BYTES = 10 * 1024 * 1024  # 10 MB
+# libyaml's parser is several times faster, but PyYAML may be built without it.
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 class ISARegistry:
     """Contains all components for a specific ISA."""
@@ -31,6 +33,7 @@ class ISARegistry:
         self.scalar_types: Dict[str, ScalarTypeDef] = {}
         self.behavior_funcs: Dict[str, BehaviorFunc] = {}  # reusable DSL functions
         self._source_files: Dict[str, str] = {}  # manifest name → source file path
+        self._behavior_irs: Dict[str, BehaviorIR] = {}  # see behavior_ir()
         # Architectural State
         self.registers = manifest.spec.state.registers
         self.arch_csrs = manifest.spec.state.csrs
@@ -63,6 +66,7 @@ class ISARegistry:
         if source_file:
             self._source_files[name] = source_file
         target[name] = manifest
+        self._behavior_irs.clear()
         if isinstance(manifest, ScalarTypeDef):
             scalar_types.register_from_manifest(manifest)  # visible to resolve() at once
 
@@ -87,6 +91,26 @@ class ISARegistry:
         p = self._source_files.get(name, "")
         return f" [{p}]" if p else ""
 
+    def behavior_ir(self, instr: Instruction) -> BehaviorIR:
+        """The analyzed behavior of `instr`, built once and shared by validation
+        and every generator. Treat it as read-only, and call `validate()` after
+        editing a manifest to rebuild it."""
+        name = instr.metadata.name
+        if name not in self._behavior_irs:
+            reg_map, var_widths = build_reg_maps(
+                self.schemas.get(instr.spec.schema_name), self)
+            self._behavior_irs[name] = BehaviorIR(
+                instr.spec.behavior,
+                register_map=reg_map,
+                var_widths=var_widths,
+                operands=self.operands,
+                csrs=csr_map(self),
+                regfile_shapes=build_regfile_shapes(self),
+                regfile_attrs=build_regfile_attrs(self),
+                behavior_funcs=self.behavior_funcs,
+            )
+        return self._behavior_irs[name]
+
     def _resolve_value(self, value: Union[int, str]) -> int:
         if isinstance(value, int): return value
         if "." in value:
@@ -103,6 +127,7 @@ class ISARegistry:
         """Validate the assembled ISA. Also runs one documented normalization
         pass (:meth:`_resolve_fixed_fields`): named opcode/constant values are
         resolved to ints in place on the manifests. Idempotent."""
+        self._behavior_irs.clear()  # manifests may have changed since the last run
         self._validate_register_types()
         self._validate_constraint_syntax()
         self._validate_enum_refs()
@@ -395,18 +420,8 @@ class ISARegistry:
 
             instr_patterns[name] = instruction_pattern(instr, schema)
 
-            reg_map, var_widths = build_reg_maps(schema, self)
             try:
-                ir = BehaviorIR(
-                    instr.spec.behavior,
-                    register_map=reg_map,
-                    var_widths=var_widths,
-                    operands=self.operands,
-                    csrs=csr_map(self),
-                    regfile_shapes=build_regfile_shapes(self),
-                    regfile_attrs=build_regfile_attrs(self),
-                    behavior_funcs=self.behavior_funcs,
-                )
+                ir = self.behavior_ir(instr)
             except ValueError as e:
                 raise ValueError(f"Instruction '{name}' has invalid behavior: {e}"
                                  f"{self._src(name)}")
@@ -418,7 +433,7 @@ class ISARegistry:
                 rg, at = sorted(ir.unknown_reg_attrs)[0]
                 raise ValueError(
                     f"Instruction '{name}' accesses '{rg}.{at}', but "
-                    f"register file '{reg_map.get(rg, rg)}' declares no attribute "
+                    f"register file '{ir.register_map.get(rg, rg)}' declares no attribute "
                     f"'{at}'{self._src(name)}")
             # Variable hygiene first, so a misused name gets its targeted message
             # instead of a width error from the structural checks below.
@@ -478,18 +493,16 @@ class ISARegistry:
                 )
 
     def _validate_decoder_collisions(self, instr_patterns: dict):
-        names = list(instr_patterns.keys())
-        for i in range(len(names)):
-            for j in range(i + 1, len(names)):
-                n1, n2 = names[i], names[j]
-                p1, p2 = instr_patterns[n1], instr_patterns[n2]
-                if len(p1) != len(p2):
-                    continue
-                conflict = all(
-                    b1 == '.' or b2 == '.' or b1 == b2
-                    for b1, b2 in zip(p1, p2)
-                )
-                if conflict:
+        # (name, length, fixed-bit mask, fixed-bit values): two encodings overlap
+        # when they agree on every bit that both of them fix.
+        encodings = [
+            (name, len(p), int("".join("0" if b == "." else "1" for b in p), 2),
+             int(p.replace(".", "0"), 2))
+            for name, p in instr_patterns.items()
+        ]
+        for i, (n1, len1, mask1, val1) in enumerate(encodings):
+            for n2, len2, mask2, val2 in encodings[i + 1:]:
+                if len1 == len2 and not (val1 ^ val2) & mask1 & mask2:
                     raise ValueError(
                         f"Decoder Collision: Instructions '{n1}' and '{n2}' have overlapping opcode patterns"
                         f"{self._src(n1)}"
@@ -550,6 +563,36 @@ def load_manifest(data: Dict[str, Any]) -> ManifestBase:
     if kind not in mapping: raise ValueError(f"Unknown kind: {kind}")
     return mapping[kind](**data)
 
+def _read_docs(path: pathlib.Path) -> List[Any]:
+    """Every non-empty YAML document in a file."""
+    if path.stat().st_size > MAX_YAML_BYTES:
+        raise ValueError(f"Manifest file {path} exceeds size limit ({MAX_YAML_BYTES} bytes)")
+    with open(path, "r") as f:
+        return [doc for doc in yaml.load_all(f, Loader=_YAML_LOADER) if doc]
+
+
+def _read_manifests(path: pathlib.Path) -> Iterator[ManifestBase]:
+    return (load_manifest(doc) for doc in _read_docs(path))
+
+
+def _read_root(path: pathlib.Path, kind: type) -> tuple:
+    """(root manifest of type `kind` or None, the file's other manifests)."""
+    root, others = None, []
+    for manifest in _read_manifests(path):
+        if isinstance(manifest, kind): root = manifest
+        else: others.append(manifest)
+    return root, others
+
+
+def _read_includes(path: pathlib.Path, patterns: List[str]) -> Iterator[tuple]:
+    """(manifest, source file) for each manifest matched by the root's `includes:`."""
+    for pattern in patterns:
+        for matched_path in path.parent.glob(pattern):
+            if matched_path.resolve() == path: continue
+            for manifest in _read_manifests(matched_path):
+                yield manifest, matched_path
+
+
 def load_isa(isa_path: str, global_registry: Optional[Registry] = None,
              _extends_chain: Optional[List[str]] = None) -> ISARegistry:
     if global_registry is None: global_registry = Registry()
@@ -559,43 +602,23 @@ def load_isa(isa_path: str, global_registry: Optional[Registry] = None,
         raise ValueError(
             "Circular extends: " + " -> ".join(_extends_chain + [str(path)]))
     _extends_chain.append(str(path))
-    if path.stat().st_size > MAX_YAML_BYTES:
-        raise ValueError(f"Manifest file {path} exceeds size limit ({MAX_YAML_BYTES} bytes)")
-    with open(path, 'r') as f:
-        docs = list(yaml.safe_load_all(f))
-    isa_manifest = None
-    other_manifests = []
-    for doc in docs:
-        if not doc: continue
-        manifest = load_manifest(doc)
-        if isinstance(manifest, ISA): isa_manifest = manifest
-        else: other_manifests.append(manifest)
+    isa_manifest, other_manifests = _read_root(path, ISA)
     if not isa_manifest: raise ValueError(f"No ISA in {isa_path}")
     isa_reg = ISARegistry(isa_manifest)
     isa_reg._source_files[isa_reg.name] = str(path)
     global_registry.isas[isa_reg.name] = isa_reg
     for m in other_manifests: isa_reg.add(m, source_file=str(path))
-    for pattern in isa_manifest.spec.includes:
-        for matched_path in path.parent.glob(pattern):
-            if matched_path.resolve() == path: continue
-            if matched_path.stat().st_size > MAX_YAML_BYTES:
-                raise ValueError(f"Manifest file {matched_path} exceeds size limit ({MAX_YAML_BYTES} bytes)")
-            with open(matched_path, 'r') as f:
-                for doc in yaml.safe_load_all(f):
-                    if doc: isa_reg.add(load_manifest(doc), source_file=str(matched_path))
+    for m, source in _read_includes(path, isa_manifest.spec.includes):
+        isa_reg.add(m, source_file=str(source))
     if isa_manifest.spec.extends:
         base_isa_path = (path.parent / isa_manifest.spec.extends).resolve()
         base_isa_reg = load_isa(str(base_isa_path), global_registry, _extends_chain)
         # The base's content is merged *under* the extension: a name defined by
         # the extension (inline or via includes:) overrides the base's, so an
         # extension can redefine a base instruction/schema/operand.
-        isa_reg.operands = {**base_isa_reg.operands, **isa_reg.operands}
-        isa_reg.schemas = {**base_isa_reg.schemas, **isa_reg.schemas}
-        isa_reg.instructions = {**base_isa_reg.instructions, **isa_reg.instructions}
-        isa_reg.constants = {**base_isa_reg.constants, **isa_reg.constants}
-        isa_reg.enums = {**base_isa_reg.enums, **isa_reg.enums}
-        isa_reg.scalar_types = {**base_isa_reg.scalar_types, **isa_reg.scalar_types}
-        isa_reg.behavior_funcs = {**base_isa_reg.behavior_funcs, **isa_reg.behavior_funcs}
+        for table in ("operands", "schemas", "instructions", "constants", "enums",
+                      "scalar_types", "behavior_funcs"):
+            setattr(isa_reg, table, {**getattr(base_isa_reg, table), **getattr(isa_reg, table)})
         isa_reg._source_files = {**base_isa_reg._source_files, **isa_reg._source_files}
         if not isa_reg.registers:
             isa_reg.registers = base_isa_reg.registers
@@ -622,17 +645,7 @@ def load_isa(isa_path: str, global_registry: Optional[Registry] = None,
 
 def load_uarch(uarch_path: str, global_registry: Registry) -> uArchRegistry:
     path = pathlib.Path(uarch_path).resolve()
-    if path.stat().st_size > MAX_YAML_BYTES:
-        raise ValueError(f"Manifest file {path} exceeds size limit ({MAX_YAML_BYTES} bytes)")
-    with open(path, 'r') as f:
-        docs = list(yaml.safe_load_all(f))
-    uarch_manifest = None
-    other_manifests = []
-    for doc in docs:
-        if not doc: continue
-        m = load_manifest(doc)
-        if isinstance(m, uArch): uarch_manifest = m
-        else: other_manifests.append(m)
+    uarch_manifest, other_manifests = _read_root(path, uArch)
     if uarch_manifest is None:
         raise ValueError(f"No uArch manifest in {uarch_path}")
     isa_name = uarch_manifest.spec.isa
@@ -643,14 +656,7 @@ def load_uarch(uarch_path: str, global_registry: Registry) -> uArchRegistry:
     uarch_reg = uArchRegistry(uarch_manifest, global_registry.isas[isa_name])
     global_registry.uarches[uarch_reg.name] = uarch_reg
     for m in other_manifests: uarch_reg.add(m)
-    for pattern in uarch_manifest.spec.includes:
-        for matched_path in path.parent.glob(pattern):
-            if matched_path.resolve() == path: continue
-            if matched_path.stat().st_size > MAX_YAML_BYTES:
-                raise ValueError(f"Manifest file {matched_path} exceeds size limit ({MAX_YAML_BYTES} bytes)")
-            with open(matched_path, 'r') as f:
-                for doc in yaml.safe_load_all(f):
-                    if doc: uarch_reg.add(load_manifest(doc))
+    for m, _ in _read_includes(path, uarch_manifest.spec.includes): uarch_reg.add(m)
     isa_exec_types = {instr.spec.exec_type for instr in uarch_reg.isa.instructions.values() if instr.spec.exec_type}
     for block in uarch_reg.blocks:
         unmatched = set(block.handles) - isa_exec_types
@@ -672,16 +678,11 @@ def load_directory(directory: str) -> Registry:
     uarch_paths: list[str] = []
 
     for yaml_file in sorted(dir_path.glob("*.yaml")):
-        if yaml_file.stat().st_size > MAX_YAML_BYTES:
-            _loader_logger.warning("skipping %s: exceeds size limit (%d bytes)",
-                                   yaml_file, MAX_YAML_BYTES)
-            continue
         try:
-            with open(yaml_file, "r") as f:
-                # Scan every document: a file is an ISA/uArch root wherever the
-                # root manifest sits in it, not only when it is the first doc.
-                kinds = {doc.get("kind") for doc in yaml.safe_load_all(f)
-                         if isinstance(doc, dict)}
+            # Scan every document: a file is an ISA/uArch root wherever the
+            # root manifest sits in it, not only when it is the first doc.
+            kinds = {doc.get("kind") for doc in _read_docs(yaml_file)
+                     if isinstance(doc, dict)}
             if "ISA" in kinds:
                 isa_paths.append(str(yaml_file))
             elif "uArch" in kinds:
@@ -713,18 +714,7 @@ def load_project(project_path: str, global_registry: Optional[Registry] = None):
     if global_registry is None:
         global_registry = Registry()
     path = pathlib.Path(project_path).resolve()
-    if path.stat().st_size > MAX_YAML_BYTES:
-        raise ValueError(f"Manifest file {path} exceeds size limit ({MAX_YAML_BYTES} bytes)")
-    with open(path, "r") as f:
-        docs = list(yaml.safe_load_all(f))
-    project = None
-    for doc in docs:
-        if not doc:
-            continue
-        manifest = load_manifest(doc)
-        if isinstance(manifest, Project):
-            project = manifest
-            break
+    project = next((m for m in _read_manifests(path) if isinstance(m, Project)), None)
     if project is None:
         raise ValueError(f"No Project manifest in {project_path}")
 

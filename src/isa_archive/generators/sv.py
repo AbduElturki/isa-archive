@@ -1,8 +1,7 @@
 import logging
 from ..compiler.loader import Registry, ISARegistry, uArchRegistry
-from ..compiler.behavior import BehaviorIR
 from ..compiler.backends import VerilogBackend
-from ..compiler.utils import build_reg_maps, instruction_pattern
+from ..compiler.utils import instruction_pattern
 from ..models.enums import AccessMode
 from .base import make_jinja_env, prepare_output_dir, write_generated
 
@@ -10,20 +9,8 @@ logger = logging.getLogger("isa_archive.generators")
 
 def generate_verilog(registry: Registry, output_dir: str, clang_format: bool = False):
     env = make_jinja_env()
-    def get_verilog_info(instr_obj, isa_reg):
-        schema = isa_reg.schemas.get(instr_obj.spec.schema_name)
-        reg_map, var_widths = build_reg_maps(schema, isa_reg)
-        ir = BehaviorIR(
-            instr_obj.spec.behavior,
-            register_map=reg_map,
-            var_widths=var_widths,
-            operands=isa_reg.operands,
-            csrs={},
-            behavior_funcs=isa_reg.behavior_funcs,
-        )
-        return VerilogBackend(ir).translate()
-
-    env.filters["parse_behavior"] = get_verilog_info
+    env.filters["parse_behavior"] = (
+        lambda instr, isa_reg: VerilogBackend(isa_reg.behavior_ir(instr)).translate())
 
     out_path = prepare_output_dir(output_dir)
 
@@ -69,22 +56,15 @@ def generate_verilog(registry: Registry, output_dir: str, clang_format: bool = F
 
                 patterns[instr_name] = instruction_pattern(instr, schema, fill="?") if schema else "?" * isa_reg.xlen
 
-                reg_map, var_widths = build_reg_maps(schema, isa_reg)
-                ir = BehaviorIR(
-                    instr.spec.behavior,
-                    register_map=reg_map,
-                    var_widths=var_widths,
-                    operands=isa_reg.operands,
-                    csrs={},
-                    behavior_funcs=isa_reg.behavior_funcs,
-                )
+                ir = isa_reg.behavior_ir(instr)
+                reg_map, var_widths = ir.register_map, ir.var_widths
 
-                for var in ir.read_vars:
+                for var in sorted(ir.read_vars):  # sorted: stable port order
                     if var in reg_map:
                         read_ports[f"{var}_val"] = var_widths.get(var, isa_reg.xlen)
                     elif var == "pc":
                         read_ports["pc"] = isa_reg.xlen
-                for var in ir.write_vars:
+                for var in sorted(ir.write_vars):
                     if var in reg_map:
                         write_ports[f"{var}_val"] = var_widths.get(var, isa_reg.xlen)
                     elif var == "pc":

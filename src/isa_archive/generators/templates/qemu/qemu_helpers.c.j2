@@ -44,7 +44,7 @@ G_NORETURN void HELPER(raise_exception)(CPUArchState *env, uint32_t excp)
 }
 
 {% for instr in instructions.values() %}
-{%- set info = instr | qemu_info(isa_reg) -%}
+{%- set info = qemu_info[instr.metadata.name] -%}
 /**
  * {{ instr.metadata.name }}{% if instr.spec.description %}: {{ instr.spec.description }}{% endif %}
  */

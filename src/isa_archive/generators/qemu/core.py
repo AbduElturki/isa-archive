@@ -7,9 +7,9 @@ from typing import Optional
 from ...compiler.loader import Registry
 from ...compiler.utils import compute_insn_width, build_trap_info, build_csr_info
 from ...compiler.backends.qemu_c import build_do_interrupt_body
-from ..base import prepare_output_dir, write_generated, make_renderer, CLANG_FORMAT_QEMU
+from ..base import make_jinja_env, prepare_output_dir, write_generated, make_renderer, CLANG_FORMAT_QEMU
 from .word import _guest_word, _regfile_storage, _float_scalar_types
-from .semantics import _make_qemu_env, _validate_for_qemu, _build_wide_decode_meta
+from .semantics import _validate_for_qemu, _build_wide_decode_meta
 
 # Instruction words up to this many bits. <=64-bit ISAs decode via QEMU's
 # decodetree; wider ones (up to this cap) use a hand-written byte-array decoder.
@@ -46,9 +46,10 @@ def _interrupt_ctx(isa_reg, pc_mask) -> dict:
     }
 
 
-def _write_isa_files(env, isa_reg, out_path: pathlib.Path, clang_format: bool = False):
-    """Generate the ISA-semantics files into out_path (flat)."""
-    _validate_for_qemu(isa_reg)
+def _write_isa_files(env, isa_reg, infos: dict, out_path: pathlib.Path,
+                     clang_format: bool = False):
+    """Generate the ISA-semantics files into out_path (flat).
+    ``infos`` is the per-instruction result of :func:`_validate_for_qemu`."""
     xlen = isa_reg.xlen
     word = _guest_word(isa_reg)
     _w = compute_insn_width(isa_reg, isa_reg.name, max_bits=_QEMU_MAX_INSN_BITS,
@@ -64,7 +65,7 @@ def _write_isa_files(env, isa_reg, out_path: pathlib.Path, clang_format: bool = 
     byte_order = getattr(isa_reg.manifest.spec, "byte_order", "little")
     intr = _interrupt_ctx(isa_reg, word["xlen_mask"])
     ctx = dict(instructions=isa_reg.instructions, isa_reg=isa_reg, isa_name=isa_reg.name,
-               xlen=xlen, tcg_type=word["tcg_type"], c_int_type=word["c_int_type"],
+               qemu_info=infos, xlen=xlen, tcg_type=word["tcg_type"], c_int_type=word["c_int_type"],
                tcg_bits=word["tcg_bits"], xlen_mask=word["xlen_mask"],
                page_bits=word["page_bits"], addr_bits=word["addr_bits"],
                insn_bits=_w["insn_bits"], insn_bytes=_w["insn_bytes"],
@@ -95,12 +96,13 @@ def _write_isa_files(env, isa_reg, out_path: pathlib.Path, clang_format: bool = 
 
 def generate_qemu_isa(registry: Registry, output_dir: str, clang_format: bool = False):
     """Generate ISA semantics files only (flat in output_dir). Old `qemu` target behavior."""
-    env = _make_qemu_env()
+    env = make_jinja_env()
     out_path = prepare_output_dir(output_dir)
     write_generated(out_path / ".clang-format", CLANG_FORMAT_QEMU)
     for isa_reg in registry.isas.values():
         isa_reg.activate_scalar_types()
-        _write_isa_files(env, isa_reg, out_path, clang_format=clang_format)
+        _write_isa_files(env, isa_reg, _validate_for_qemu(isa_reg), out_path,
+                         clang_format=clang_format)
     logger.info(f"Generated QEMU ISA artifacts in {output_dir}")
 
 
@@ -121,11 +123,11 @@ def generate_qemu(registry: Registry, output_dir: str, clang_format: bool = Fals
       "build"   → patch_qemu.sh + INTEGRATE.md
     """
     want = (lambda g: True) if components is None else (lambda g: g in components)
-    env = _make_qemu_env()
+    env = make_jinja_env()
 
     for isa_reg in registry.isas.values():
         isa_reg.activate_scalar_types()
-        _validate_for_qemu(isa_reg)
+        infos = _validate_for_qemu(isa_reg)
         xlen = isa_reg.xlen
         word = _guest_word(isa_reg)
         machine = isa_reg.machine
@@ -179,7 +181,7 @@ def generate_qemu(registry: Registry, output_dir: str, clang_format: bool = Fals
             # target/{isa}/ - ISA semantics + QOM boilerplate
             target_dir = root / "target" / isa
             target_dir.mkdir(parents=True, exist_ok=True)
-            _write_isa_files(env, isa_reg, target_dir, clang_format=clang_format)
+            _write_isa_files(env, isa_reg, infos, target_dir, clang_format=clang_format)
             render_to("qemu/qemu_cpu_h.j2",            target_dir / "cpu.h")
             render_to("qemu/qemu_cpu_qom_h.j2",        target_dir / "cpu-qom.h")
             render_to("qemu/qemu_cpu_param_h.j2",       target_dir / "cpu-param.h")

@@ -1,6 +1,6 @@
 import pytest
 from isa_archive.compiler.behavior import BehaviorIR
-from isa_archive.compiler.backends import VerilogBackend, QemuCBackend, RustBackend
+from isa_archive.compiler.backends import VerilogBackend, QemuCBackend
 
 
 def test_verilog_translation():
@@ -32,29 +32,17 @@ def test_unsupported_syntax():
         QemuCBackend(BehaviorIR("yield rs1")).translate()
 
 
-# --- Rust translation tests ---
-
-def test_rust_basic_arithmetic():
-    ir = BehaviorIR(
-        "rd = rs1 + rs2",
-        register_map={"rd": "gpr", "rs1": "gpr", "rs2": "gpr"},
-        var_widths={"rd": 32, "rs1": 32, "rs2": 32}
-    )
-    result = RustBackend(ir)._translate(ir.tree.body[0])
-    assert "rs1" in result and "rs2" in result and "+" in result
-
-
-def test_rust_for_loop():
+def test_for_loop():
     ir = BehaviorIR(
         "for i in range(n): rd = rs1",
         register_map={"rd": "gpr", "rs1": "gpr"},
         var_widths={"rd": 32, "rs1": 32, "n": 5}
     )
-    result = RustBackend(ir)._translate(ir.tree.body[0])
-    assert "for i in 0..n" in result
+    assert "for (uint32_t i = 0; i < n; i++) {" in QemuCBackend(ir).translate()
+    assert "for (int i = 0; i < n; i++) begin" in VerilogBackend(ir).translate()
 
 
-def test_rust_struct_constructor():
+def test_struct_constructor():
     from isa_archive.models import Operand, Metadata
     from isa_archive.models.operand import OperandSpec, OperandField
     operand = Operand(
@@ -70,5 +58,5 @@ def test_rust_struct_constructor():
         var_widths={"rs1": 32, "rs2": 32},
         operands={"Point": operand}
     )
-    result = RustBackend(ir)._translate(ir.tree.body[0])
-    assert "Point::new" in result
+    assert "p = Point(rs1_val, rs2_val);" in QemuCBackend(ir).translate()
+    assert "p = {rs2_val, rs1_val};" in VerilogBackend(ir).translate()

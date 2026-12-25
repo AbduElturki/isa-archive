@@ -98,6 +98,14 @@ def test_do_interrupt_body_none_without_trap():
     assert build_do_interrupt_body(None, {}) is None
 
 
+def test_trap_entry_clears_mie_without_mpie():
+    # Otherwise a hardware interrupt would immediately re-enter its own handler.
+    from isa_archive.compiler.backends.qemu_c import build_do_interrupt_body
+    _, ci, ti = _ctx()
+    del ci["mstatus"]["fields"]["mpie"]
+    assert "env->mstatus = env->mstatus & ~0x8;" in build_do_interrupt_body(ti, ci)
+
+
 def test_trap_return_restores_pc_and_mie():
     _, c = _lower("trap_return()")
     assert "env->pc = env->mepc;" in c
