@@ -32,7 +32,7 @@ hand.
 
 <div align="center">
 
-<img src="chart_target.png" alt="One ISA manifest is loaded and validated into an in-memory model, then lowered to QEMU, LLVM, an assembler, SystemVerilog, C/Rust intrinsics, C++ ISA headers, and reference manuals." width="100%">
+<img src="chart_target.svg" alt="One ISA manifest is loaded and validated into an in-memory model, then lowered to QEMU, LLVM, an assembler and linker script, SystemVerilog, C and Rust intrinsics, C++ ISA headers, and reference manuals." width="100%">
 
 </div>
 
