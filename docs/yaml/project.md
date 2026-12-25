@@ -1,10 +1,8 @@
-# `kind: Project`
+# Project
 
-A **Project** manifest is a checked-in build config: it lists the ISA/uArch
-manifests your project uses and a set of `{ target, output-path }` entries.
-`isa-archive build project.yaml` then generates each target into its path -
-so QEMU files land in your QEMU fork, the LLVM TableGen somewhere else, the
-C++ headers in your model's include dir, all from one command.
+A `Project` manifest lists your ISAs and the outputs to generate from them. `isa-archive build` reads
+it and writes each output to its own path. You can send QEMU files to a QEMU fork and C++ headers to
+a model's include directory with one command.
 
 ```yaml
 apiVersion: isa-archive/v1
@@ -26,34 +24,36 @@ spec:
 
 | Field | Meaning |
 |---|---|
-| `isas` | ISA manifest paths (relative to the project file). An `extends:` base is loaded so an extension resolves, but only the listed ISAs are emitted. |
-| `uarch` | Optional uArch manifest paths (drive cycle/latency-aware output). |
-| `generate` | The list of generation entries (below). |
+| `isas` | Paths to ISA manifests, relative to the project file. If a listed ISA extends a base that isn't listed, only the listed ISA is generated. |
+| `uarch` | Optional paths to uArch manifests |
+| `generate` | The outputs to generate |
 
-### `generate` entry
+Each entry in `generate` has these keys:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `target` | - | a target or sub-target name (see the taxonomy below) |
-| `output` | - | output directory, relative to the project file |
-| `on_exist` | `overwrite` | `overwrite` (regenerate), `skip` (leave a non-empty output untouched), or `error` (fail) |
-| `clang_format` | `false` | run clang-format on generated C/C++ (needs `clang-format` on PATH) |
-| `strict` | `false` | LLVM: fail if a required compiler role is missing |
-| `format` | - | docs: `md`/`html`/`pdf` (overrides the target default) |
+| `target` | Required | A target or sub-target name |
+| `output` | Required | The output directory, relative to the project file |
+| `on_exist` | `overwrite` | What to do if the directory already has files: `overwrite`, `skip`, or `error` |
+| `clang_format` | `false` | Run `clang-format` on generated C and C++. It must be on your `PATH`. |
+| `strict` | `false` | For LLVM, fail if a required compiler role is missing |
+| `format` | `md` | For the `docs` target: `md`, `html`, `pdf`, or `all` |
 
 ## Targets and sub-targets
 
-A **parent** target emits everything; a **sub-target** emits a subset. The same
-names work with `generate -t <name>`.
+A parent target generates everything. A sub-target generates one part. `generate -t` accepts the same
+names.
 
-| Parent | Sub-targets (subset of the parent) |
+| Parent | Sub-targets |
 |---|---|
-| `qemu` | `qemu-isa` (semantics, flat), `qemu-machine` (`hw/` + `configs/`), `qemu-build` (`patch_qemu.sh` + `INTEGRATE.md`) |
-| `llvm` | `llvm-tablegen` (`*.td`), `llvm-backend` (C++ + CMake), `llvm-mc` (`MCTargetDesc/` + `TargetInfo/`) |
+| `qemu` | `qemu-isa`, `qemu-machine`, `qemu-build` |
+| `llvm` | `llvm-tablegen`, `llvm-backend`, `llvm-mc` |
 | `docs` | `docs-md`, `docs-html`, `docs-pdf` |
-| `verilog`, `c`, `rust`, `asm`, `cpp-isa` | whole targets (no sub-targets yet) |
+| `verilog`, `c`, `rust`, `asm`, `cpp-isa` | None |
 
-## Running
+The [CLI reference](../cli.md#targets) says what each one writes.
+
+## Commands
 
 ```sh
 isa-archive build project.yaml                  # generate everything configured
@@ -61,6 +61,5 @@ isa-archive build project.yaml --only qemu      # just one (repeatable / comma-l
 isa-archive parse project.yaml                  # validate the project + its manifests
 ```
 
-A runnable example is
-[`examples/tutorial/pico32-part4/project.yaml`](../../examples/tutorial/pico32-part4/project.yaml).
-See also [the CLI reference](../cli.md).
+[`examples/tutorial/pico32-part4/project.yaml`](../../examples/tutorial/pico32-part4/project.yaml) is
+a project that you can run.

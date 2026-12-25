@@ -1,7 +1,6 @@
-# The ISA manifest
+# ISA
 
-The root manifest. Everything else hangs off it. Full shape, then each
-section in detail:
+The `ISA` manifest is the root of a project:
 
 ```yaml
 apiVersion: isa-archive/v1
@@ -30,30 +29,28 @@ spec:
   elf_relocations: {...}
 ```
 
+Only `version` is required.
+
 ## `xlen` and `byte_order`
 
-`xlen` is the **data width** in bits: the width of the program counter,
-of addresses/pointers, and of the primary integer register file. Allowed
-values: **8, 16, 32, 64, 128**. It is independent of the *instruction encoding*
-width (a 16-bit-data ISA can have 32-bit instructions - the encoding width
-comes from the [schemas](schemas.md)).
+`xlen` is the data width in bits. It sets the width of the program counter, addresses, and the main
+integer registers. It can be 8, 16, 32, 64, or 128, and the default is 32. The width of an
+instruction is separate, and comes from the [schemas](schemas.md). An ISA with 16-bit data can have
+32-bit instructions.
 
-Notes for the extremes:
-- **8/16** - fully supported; QEMU emulates them over a 32-bit machine word
-  with PC and addresses masked to xlen (your `machine:` layout must fit the
-  small address space - you'll get a clear error if it doesn't).
-- **128** - registers and arithmetic are true 128-bit; the PC and address
-  space are 64-bit in QEMU (the simulator has no 128-bit addresses, matching
-  how real 128-bit designs work).
+Some widths have extra rules in QEMU:
 
-`byte_order` (`little` default, or `big`) drives the QEMU target's
-endianness, the LLVM data layout, and the byte order of emitted encodings.
+- **8 and 16.** QEMU emulates these over a 32-bit word and masks the program counter and addresses.
+  Your `machine:` layout must fit in the small address space, or generation fails.
+- **128.** Registers and arithmetic are 128 bits wide, but the program counter and addresses are
+  64 bits.
 
-`asm_comment` (default `"#"`) is the assembly line-comment string for the
-generated LLVM assembler (`CommentString`); set it to `";"`, `"//"`, etc. if your
-assembly syntax differs.
+`byte_order` is `little` (the default) or `big`. It applies to QEMU, the LLVM data layout, and the
+encodings that the tools emit.
 
-## `state.registers` - register files
+`asm_comment` sets the comment marker in the generated LLVM assembler. The default is `"#"`.
+
+## `state.registers`
 
 ```yaml
 state:
@@ -67,16 +64,13 @@ state:
       aliases: { zero: 0, ra: 1, sp: 2, a0: 10 }   # ABI names
 ```
 
-Declare **several files** - integer, floating point, vector, predicate. Beyond a
-plain scalar file, a register file can carry a custom element `type`, a `shape`
-(vectors and tiles), and per-register `attributes`. **`aliases` are the source of
-all CPU conventions** (`sp`/`ra`/`zero` and the argument/saved registers come *only*
-from here - nothing is guessed from positions).
+You can declare several register files, such as integer, floating point, vector, and predicate. The
+[register file reference](registers.md) covers element types, vectors, tiles, and attributes.
 
-See **[registers.md](registers.md)** for the full reference - element types, shaped
-vector/tile registers, attributes, and the per-generator width rules.
+`aliases` are the only source of names such as `sp`, `ra`, and `zero`. ISA-Archive doesn't guess them
+from register numbers.
 
-## `state.csrs` - control/status registers
+## `state.csrs`
 
 ```yaml
 state:
@@ -90,17 +84,14 @@ state:
         - { name: mpp, start: 11, end: 12, access: ro }
 ```
 
-`access` is `rw`, `ro`, or `wo`. CSRs become state in the QEMU model, fields
-and accessors in the generated C/Rust headers, CSR logic in the Verilog
-output, and tables in the manual. Behaviors read and write them through the
-`csr.<name>` namespace - see [the behavior DSL](behavior.md#csrs-and-traps).
+`access` is `rw`, `ro`, or `wo`. Each CSR becomes state in the QEMU model, constants in the C and
+Rust headers, and a table in the manual. Behaviors use CSRs through
+[`csr.<name>`](behavior.md#csrs-and-traps).
 
-## `trap` - exception / return wiring
+## `trap`
 
-Declaring a `trap:` block lets instruction behaviors use `trap()` and
-`trap_return()` (see [CSRs and traps](behavior.md#csrs-and-traps)). It names
-which CSRs - declared in `state.csrs` above - hold the trap vector, the saved
-PC, and the cause:
+A `trap:` block says which CSRs take part in a trap. You need it to use `trap()` and `trap_return()`
+in a [behavior](behavior.md#csrs-and-traps).
 
 ```yaml
 spec:
@@ -114,13 +105,21 @@ spec:
       illegal: 2
 ```
 
-On `trap(cause)` the generated QEMU saves the PC to `epc_csr`, writes the cause to
-`cause_csr`, (if `status_csr` is given) shuffles `mie`/`mpie`, and jumps through
-`vector_csr`; `trap_return()` restores the PC from `epc_csr`. The
-[`pico32-part4/sys`](../../examples/tutorial/pico32-part4/sys/) ISA is a worked
-example (`ecall`, `mret`, CSR access).
+On `trap(cause)`, the generated QEMU CPU does the following:
 
-## `abi` - the calling convention
+1. Saves the program counter in `epc_csr`.
+2. Writes the cause to `cause_csr`.
+3. If you set `status_csr`, copies its `mie` field to `mpie` and clears `mie`.
+4. Jumps to the address in `vector_csr`.
+
+`trap_return()` restores the program counter from `epc_csr`, and restores `mie` from `mpie`.
+
+If the ISA has a `trap:` block, hardware interrupts and CPU exceptions use the same CSRs. For a
+working example, see [`pico32-part4/sys`](../../examples/tutorial/pico32-part4/sys/README.md).
+
+## `abi`
+
+The calling convention for the LLVM backend:
 
 ```yaml
 abi:
@@ -133,13 +132,21 @@ abi:
   fp_ret_registers: [fa0]
 ```
 
-All names are **aliases** from your register files. If you omit the block (or
-parts of it), the conventions are inferred from alias *naming*: `a0, a1, …`
-become argument registers, `s*` plus `ra/sp/gp/tp` become callee-saved, the
-first two argument registers return values, `s0` becomes the frame pointer.
-Explicit beats implicit for anything you care about.
+Every name is an alias from a register file. If you leave out the block or part of it, ISA-Archive
+infers the convention from alias names:
 
-## `machine` - the QEMU machine
+| Part | Inferred from |
+|---|---|
+| Argument registers | `a0`, `a1`, and so on |
+| Return registers | The first two argument registers |
+| Callee-saved registers | `s0`, `s1`, and so on, and `ra`, `sp`, `gp`, `tp` |
+| Frame pointer | `s0` |
+
+The floating-point lists are never inferred.
+
+## `machine`
+
+The board that QEMU emulates:
 
 ```yaml
 machine:
@@ -152,16 +159,21 @@ machine:
       - { name: poweroff, type: sifive_test, base: 0x00100000 }
 ```
 
-This becomes `hw/{isa}/virt.c` - a minimal board with your RAM layout and
-devices. Two device types are available today: `ns16550` (a UART - write a
-byte to its base address and it appears on the console) and `sifive_test`
-(a software power switch: write `0x5555` for "exit 0", `0x3333` for "exit
-non-zero"). [Tutorial part 1](../../examples/tutorial/pico32-part1/README.md) uses both.
+This block becomes `hw/{isa}/virt.c`. Three device types are available:
 
-For a narrow `xlen`, the whole layout must fit in `2^xlen` bytes - generation
-fails with a clear message otherwise.
+| Type | What it does |
+|---|---|
+| `ns16550` | A UART. Store a byte at its base address to print it on the console. |
+| `sifive_test` | A power switch. Store `0x5555` to exit with status 0, or `0x3333` to exit with a failure. |
+| `irq_test` | An interrupt source. Store a nonzero value to raise the CPU's interrupt line, and 0 to lower it. |
 
-## `compiler` - the target profile
+[Part 1 of the tutorial](../../examples/tutorial/pico32-part1/README.md) uses the UART and the power
+switch.
+
+## `compiler`
+
+The target profile says what the generated compiler is for. The coverage report uses it to decide
+whether the backend is complete:
 
 ```yaml
 compiler:
@@ -171,21 +183,17 @@ compiler:
   # requires: [alu_rr.add, mem.load32]   # only with custom
 ```
 
-Declares what the generated compiler is *for*, which decides what "complete"
-means in the coverage report:
+| Profile | Requires |
+|---|---|
+| `c-baremetal` (the default) | Everything that freestanding C needs, including the `zero`, `ra`, and `sp` aliases |
+| `kernel-only` | Nothing. Use it for accelerators with no stack, such as `examples/npu-probe`. |
+| `custom` | The roles that you list in `requires:` |
 
-- **`c-baremetal`** (default) - the backend must lower freestanding C: full
-  ALU, word-size load/store, branches, calls, a stack - and the `zero`/`ra`/`sp`
-  aliases must exist.
-- **`kernel-only`** - a compute target (GPU/NPU style). Nothing is required;
-  a stack-less ISA is complete on its own terms. See `examples/npu-probe`.
-- **`custom`** - exactly the roles listed under `requires:`.
+See [target profiles](../targets/compiler/README.md#target-profiles).
 
-Details: [compiler roles & coverage](../targets/compiler/roles-and-coverage.md).
+## Object format
 
-## Object-format identity (`triple_arch`, `elf_machine`, …)
-
-These tell the LLVM backend what object files to claim to be:
+These fields tell the LLVM backend how to label the object files that it writes:
 
 ```yaml
 triple_arch: riscv32        # LLVM triple to register under
@@ -198,14 +206,11 @@ elf_relocations:            # optional: fixup → relocation name overrides
   lo12_i: R_RISCV_LO12_I
 ```
 
-**Why you'd reuse a real triple:** generating a compiler is one thing;
-*linking* its output is another. Linkers only understand relocations they
-already know. If your immediate-field placements match an existing
-architecture's, you can register under its triple and reuse its relocations -
-then any stock linker links your programs. That's exactly what the
-[tutorial's pico32](../../examples/tutorial/README.md) does with `riscv32`.
-The full story: [linking - the ELF reality](../targets/compiler/build-and-use.md#linking-the-elf-reality).
+A linker can only patch addresses into bit positions that it already knows. If your immediate fields
+sit where an existing architecture puts them, you can register under that architecture's triple and
+use its linker. The [tutorial's pico32](../../examples/tutorial/README.md) does this with `riscv32`.
+Read [linking](../targets/compiler/build-and-use.md#linking) before you design your encodings.
 
-## Current boundaries
+## Limitations
 
-This project's boundaries are consolidated in one place - see [Limitations](../limitations.md#isa-and-machine-model).
+See [the limits of the ISA and machine model](../limitations.md#isa-and-machine-model).

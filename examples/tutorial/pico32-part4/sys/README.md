@@ -1,42 +1,38 @@
-# pico32sys - control/status registers + traps
+# pico32sys: control registers, traps, and interrupts
 
-An extension layer (`extends: ../isa.yaml`) that declares pico32's
-**control/status registers** and the **system instructions that use them** -
-taking a trap, returning from one, and reading/writing CSRs. Because this layer
-adds no register file of its own, it inherits pico32's `gpr` file, ABI, triple
-and machine unchanged, and *adds* to its instruction set.
+This extension adds six control registers and five system instructions to pico32 with
+`extends: ../isa.yaml`. It declares no register file, so it inherits pico32's registers, ABI, and
+object format.
 
-## What it adds
-
-Six CSRs, each with its bit-field layout and per-field access mode:
+## Control registers
 
 | CSR | Address | Purpose |
 |---|---|---|
-| `cycle`   | 0xC00 | cycle counter (read-only) |
-| `instret` | 0xC02 | retired-instruction counter (read-only) |
-| `mstatus` | 0x300 | machine status (`mie`, `mpie`, `mpp`) |
-| `mtvec`   | 0x305 | trap-vector base + mode |
-| `mepc`    | 0x341 | exception program counter |
-| `mcause`  | 0x342 | trap cause (`code`, `interrupt`) |
+| `cycle` | 0xC00 | Cycle counter, read-only |
+| `instret` | 0xC02 | Count of completed instructions, read-only |
+| `mstatus` | 0x300 | Machine status, with fields `mie`, `mpie`, and `mpp` |
+| `mtvec` | 0x305 | Address of the trap handler |
+| `mepc` | 0x341 | Program counter saved by a trap |
+| `mcause` | 0x342 | Cause of the trap, with fields `code` and `interrupt` |
 
-These flow, with their fields and `ro`/`rw` access modes, into the **QEMU
-`CPUArchState`**, the **reference manual**, the **SystemVerilog**, and the
-C/Rust CSR headers.
+They appear in the QEMU CPU state, the C and Rust headers, and the reference manual.
 
-A `trap:` block names which CSRs are the vector / saved-PC / cause, and five
-instructions (opcode `SYSTEM`, 0x73) make the state usable:
+## Instructions
 
-| Instruction | Behavior | Does |
+A `trap:` block in `isa.yaml` says which CSRs hold the handler's address, the saved program counter,
+and the cause. The instructions share the opcode `SYSTEM` (0x73):
+
+| Instruction | Behavior | Effect |
 |---|---|---|
-| `ECALL`      | `trap(ecall_m)`              | save pc→`mepc`, cause→`mcause`, jump to `mtvec` |
-| `MRET`       | `trap_return()`              | restore pc from `mepc` |
-| `CSRW_TVEC`  | `rd = csr.mtvec; csr.mtvec = rs1` | install a trap vector |
-| `CSRR_CAUSE` | `rd = csr.mcause`            | read the trap cause |
-| `CSRR_MIE`   | `rd = zext(csr.mstatus.mie)` | read one CSR field |
-
-The QEMU helpers contain the real trap sequence - inspect them with:
+| `ECALL` | `trap(ecall_m)` | Enters the trap handler |
+| `MRET` | `trap_return()` | Returns from it |
+| `CSRW_TVEC` | `rd = csr.mtvec; csr.mtvec = rs1` | Sets the handler's address and returns the old one |
+| `CSRR_CAUSE` | `rd = csr.mcause` | Reads the cause |
+| `CSRR_MIE` | `rd = zext(csr.mstatus.mie)` | Reads one field of `mstatus` |
 
 ## Try it
+
+Run these commands from this directory. The second one prints the C code for `ECALL`:
 
 ```sh
 uv run isa-archive generate -i isa.yaml -t qemu-isa -o build/sys-qemu
@@ -46,19 +42,16 @@ uv run isa-archive generate -i isa.yaml -t docs     -o build/sys-docs
 
 ## Interrupts
 
-Hardware interrupts are delivered too: the generated QEMU CPU vectors an external
-IRQ (and synchronous exceptions) through the trap CSRs instead of halting, and the
-machine declares an `irq_test` device whose register raises the CPU's IRQ line.
-[`programs/irq.c`](programs/irq.c) is a runnable demo - it points `mtvec` at an
-ISR, enables `mstatus.mie`, writes the device to take an interrupt, and exits PASS.
-See that file's header for the exact build/run command (needs `-march=rv32i_zicsr`).
+Hardware interrupts use the same CSRs. The machine has an `irq_test` device that raises an interrupt
+when a program writes to it.
 
-## Current boundaries
+[`programs/irq.c`](programs/irq.c) sets a handler, enables interrupts, and raises one. It exits with
+status 0 if the handler ran. The comment at the top of the file has the commands to build and run it.
 
-- Traps and interrupts both vector through `mtvec` in **direct mode**; there is no
-  interrupt-controller / priority model, and software traps are taken via `trap()`
-  in a behavior.
-- CSR access is to a CSR fixed per instruction; a single `csrrw` that selects
-  its CSR from a runtime immediate isn't modeled yet.
-- `ECALL`/`MRET`/CSR instructions are simulator-side (custom-lowered in the LLVM
-  backend) - you reach them from C via inline assembly, not codegen.
+## Limitations
+
+- `mtvec` works in direct mode only, so every trap goes to one handler. There are no interrupt
+  priorities.
+- Each instruction accesses a fixed CSR. You can't write a general `csrrw` that takes the CSR number
+  as an operand.
+- The compiler doesn't select these instructions. To use them from C, write inline assembly.

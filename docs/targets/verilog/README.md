@@ -1,22 +1,28 @@
-# SystemVerilog hardware models (`-t verilog`)
+# SystemVerilog
 
 ```sh
 isa-archive generate --isa examples/tutorial/pico32-part4/isa.yaml \
     --uarch examples/tutorial/pico32-part4/uarch.yaml -t verilog -o build/rtl
 ```
 
-The Verilog target pairs your ISA with a [uArch manifest](../../yaml/uarch.md)
-(`--uarch` is required for the block-level output).
+This target generates a hardware skeleton from your ISA and a [uArch manifest](../../yaml/uarch.md).
+Each block becomes a module that decodes an instruction and computes its result. The logic comes from
+the same `behavior:` lines as the simulator.
 
-## Files generated
+The output isn't a finished CPU. Use it to explore an architecture, to estimate area and timing, or
+to start an implementation. You add the pipeline registers, hazard logic, and memory interface.
 
-| File | Purpose |
+## Generated files
+
+| File | Contents |
 |---|---|
-| `{isa}_operands.sv` | packed-struct typedefs for your [Operands](../../yaml/types.md) (always emitted, even without `--uarch`) |
-| `{uarch}_{block}.sv` | one module per uArch block - combinational datapath implementing every instruction the block `handles`, decoded from the instruction word, semantics from `behavior:` (needs `--uarch`) |
-| `{uarch}_top.sv` | a top-level skeleton instantiating the blocks (one per uArch; needs `--uarch`) |
+| `{isa}_operands.sv` | Packed structs for your [Operands](../../yaml/types.md#operand). You get this file even without `--uarch`. |
+| `{uarch}_{block}.sv` | One combinational module per block |
+| `{uarch}_top.sv` | A top module that instantiates the blocks |
 
-A block module's interface (from the pico32-tiny uArch):
+## Block modules
+
+This is part of the interface of the ALU in the example above:
 
 ```systemverilog
 module pico32_tiny_IntegerALU #(
@@ -34,11 +40,6 @@ module pico32_tiny_IntegerALU #(
 );
 ```
 
-Instruction routing comes from the `exec_type` ↔ `handles` link
-([how that works](../../yaml/uarch.md#how-instructions-reach-blocks)); the
-per-instruction datapath logic is translated from the same `behavior:` lines
-that drive the simulator and compiler.
-
 ```mermaid
 flowchart LR
     I["instruction word"] --> DEC["decode"]
@@ -47,18 +48,9 @@ flowchart LR
     M --> O["outputs<br/>rd_val · pc_we · pc_next · mem_req"]
 ```
 
-## What it is - and isn't
+A block implements every instruction whose `exec_type` is in its `handles` list. See
+[how instructions reach blocks](../../yaml/uarch.md#how-instructions-reach-blocks).
 
-It **is** a synthesizable starting skeleton whose instruction semantics are
-guaranteed to match your simulator (same source of truth) - useful for
-architecture exploration, area/timing sketches, and as the seed of a real
-implementation.
+## Limitations
 
-It **is not** a verified CPU core: pipeline registers, hazard handling,
-memory interfaces, and control beyond the skeleton are yours to build. The
-`latency`/`pipelined`/`count` uArch fields parameterize the generated
-structure but the generator does not (yet) build hazard logic from them.
-
-## Current boundaries
-
-This project's boundaries are consolidated in one place - see [Limitations](../../limitations.md#systemverilog-rtl).
+See [the limits of the SystemVerilog target](../../limitations.md#systemverilog-rtl).

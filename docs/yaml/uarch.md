@@ -1,12 +1,11 @@
-# uArch - a micro-architecture for your ISA
+# uArch
 
-An ISA says *what* instructions do; a uArch manifest says *what hardware
-executes them*: functional blocks, their counts, latencies, and pipelining.
-It's a separate kind so one ISA can have several implementations - an
-in-order single-issue chassis and a superscalar one, from the same ISA.
+An ISA says what instructions do. A `uArch` manifest describes hardware that runs them: the
+functional blocks, how many of each, and their latencies. It is a separate manifest, so one ISA can
+have several.
 
-Today the uArch manifest is consumed by the **Verilog generator**
-(`-t verilog --uarch …`); see [the Verilog target](../targets/verilog/README.md).
+The [Verilog target](../targets/verilog/README.md) generates modules from it, and the
+[C++ headers](../targets/cpp-isa/README.md) include its latencies.
 
 ```yaml
 apiVersion: isa-archive/v1
@@ -22,8 +21,8 @@ spec:
       count: 1                # how many of these units exist
       latency: 1              # cycles
       pipelined: true         # can accept a new op every cycle
-      handles:                # which instructions run here…
-        - alu_int             # …matched by the instructions' exec_type tags
+      handles:                # the exec_type tags that run here
+        - alu_int
         - alu_branch
         - alu_jump
     - name: LoadStoreUnit
@@ -32,7 +31,7 @@ spec:
       pipelined: true
       handles: [mem_load, mem_store]
 
-  state:                      # implementation-only CSRs (cycle counters, …)
+  state:                      # implementation-only CSRs (such as cycle counters)
     csrs:
       - name: mcycle_impl
         address: 0xB00
@@ -41,9 +40,17 @@ spec:
           - { name: count, start: 0, end: 63, access: rw }
 ```
 
+| Block field | Default | Meaning |
+|---|---|---|
+| `name` | Required | The block's name, which becomes part of its module name |
+| `count` | Required | How many of these units exist |
+| `latency` | 1 | Cycles from input to result |
+| `pipelined` | `true` | Whether the unit accepts a new operation every cycle |
+| `handles` | Empty | The `exec_type` tags that the block implements |
+
 ## How instructions reach blocks
 
-The link is the instruction's `exec_type` tag:
+A block implements every instruction whose `exec_type` is in its `handles` list:
 
 ```yaml
 # in the ISA:           # in the uArch:
@@ -51,9 +58,6 @@ spec:                   blocks:
   exec_type: alu_int      - name: IntegerALU
   ...                       handles: [alu_int]
 ```
-
-Every instruction whose `exec_type` appears in a block's `handles` list is
-implemented by that block's generated module.
 
 ```mermaid
 flowchart LR
@@ -64,20 +68,21 @@ flowchart LR
     MS["mem_store"] --> LSU
 ```
 
-## Many implementations, one ISA
+## Several implementations of one ISA
 
-A uArch is separate from the ISA, so one ISA can have several - a small
-single-issue core, a wider superscalar one with duplicated ALUs (`count: 2`)
-and a pipelined multiplier (`latency: 4`) - each just a different `blocks:`
-list over the same `isa:`. The tutorial ships
-[`examples/tutorial/pico32-part4/uarch.yaml`](../../examples/tutorial/pico32-part4/uarch.yaml)
-(the `pico32-tiny` block model above). Generate RTL from it with:
+To describe a second core, write another `uArch` manifest with the same `isa:` and different blocks.
+One core might have a single ALU, and another might have `count: 2` and a multiplier with
+`latency: 4`.
+
+The tutorial includes
+[`pico32-part4/uarch.yaml`](../../examples/tutorial/pico32-part4/uarch.yaml), a smaller version of the
+manifest above. To generate SystemVerilog from it, run:
 
 ```sh
 isa-archive generate --isa examples/tutorial/pico32-part4/isa.yaml \
     --uarch examples/tutorial/pico32-part4/uarch.yaml -t verilog -o build/rtl
 ```
 
-## Current boundaries
+## Limitations
 
-This project's boundaries are consolidated in one place - see [Limitations](../limitations.md#micro-architecture-uarch).
+See [the limits of the uArch model](../limitations.md#micro-architecture).

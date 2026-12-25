@@ -1,39 +1,42 @@
-# npu-probe - generality probe for non-CPU targets
+# npu-probe: an accelerator ISA
 
-This example exists to validate the generators beyond RISC-style CPUs. It is
-deliberately *not* a C-compilable target; it exercises the paths an accelerator
-(GPU/NPU-style) ISA hits:
+This ISA checks that the generators don't assume a RISC-style CPU. It is big-endian, has 64-bit
+instructions, and has no stack or function calls. It isn't meant to run C.
 
-| Feature | What it exercises |
+## What it tests
+
+| Feature | What it checks |
 |---|---|
-| `byte_order: big` | `TARGET_BIG_ENDIAN=y` in the QEMU config; big-endian NOP bytes in the LLVM AsmBackend |
-| 64-bit instruction words | wide fetch (`translator_ldq`) and `bits<64>` formats |
-| `vreg` (128-bit × 16) | native `__uint128_t` QEMU state (no TCG global), no LLVM register class |
-| `VADD` | true 128-bit arithmetic in the QEMU helper; omitted from LLVM with a warning |
-| `preg` (1-bit × 8) | QEMU helper-only access with masked writes (no `uint1_t`), excluded from LLVM (no `MVT::i1` class) |
-| `gpr` with no aliases | alias-less register file handling - sp/ra/zero are *not* invented |
-| `PSET_LT` | an instruction writing a non-codegen file: generated for QEMU, omitted from LLVM with a warning |
-| `compiler.profile: kernel-only` | a stack-less compute target is COMPILER-COMPLETE on its own terms |
+| `byte_order: big` | A big-endian QEMU target and big-endian NOPs in LLVM |
+| 64-bit instructions | The wide instruction fetch in QEMU |
+| `gpr` with no aliases | The generators don't invent `sp`, `ra`, or `zero` |
+| `vreg` (128-bit) and `VADD` | 128-bit arithmetic in QEMU. LLVM leaves these out. |
+| `preg` (1-bit) and `PSET_LT` | Registers narrower than any C type. LLVM leaves these out. |
+| `qreg` and `QMOV` | A [`ScalarType`](../../docs/yaml/types.md#scalartype) for an 8-bit float |
+| `vec` with `VLANEADD`, `VLOAD`, and `VSTORE` | A vector of four `i32` values, which LLVM can use |
+| `fvec` and `VFADD` | A vector of four `f32` values |
+| `tile` with `TMOV` and `TROWMOV` | An 8 by 8 tile, copied by element and by row. LLVM leaves these out. |
+| `TSETVALID` and `TCOPYLAYOUT` | Register [attributes](../../docs/yaml/registers.md#attributes) |
+| `profile: kernel-only` | A compiler report that doesn't require C support |
 
-## Expected generation behavior
+## Generate it
 
 ```sh
 isa-archive generate --isa examples/npu-probe/isa.yaml -t qemu -o build/npu-qemu
 isa-archive generate --isa examples/npu-probe/isa.yaml -t llvm -o build/npu-llvm
 ```
 
-Both succeed. The LLVM backend warns that `vreg`/`preg` are kept as
-architectural state and that `VADD`/`PSET_LT` are omitted. Because the ISA declares
-`compiler.profile: kernel-only`, `COMPILER_COVERAGE.md` reports
-**COMPILER-COMPLETE** - nothing is required of a compute-only target. Remove
-the profile (default `c-baremetal`) to see the C-lowering contract instead:
-missing roles *and* missing `alias:sp`/`alias:ra`/`alias:zero` prerequisites.
+Both commands succeed. The LLVM command prints two kinds of warning:
 
-## Known boundaries (current, intentional)
+- `preg`, `tile`, and `vreg` have no LLVM register class.
+- `VADD`, `PSET_LT`, `TMOV`, `TROWMOV`, `TSETVALID`, and `TCOPYLAYOUT` use those files, so the backend
+  leaves them out.
 
-- **Arithmetic on >64-bit registers other than exactly 128 bits** (e.g. a
-  256-bit file) is rejected loudly by the QEMU generator - 128-bit files
-  compute natively via `__uint128_t`; other wide/vector widths arrive with
-  vector element types (`type: v4i32`) per the generality plan.
-- **Instruction words wider than 64 bits** are LLVM-only; the QEMU generator
-  rejects them with an explanation (decodetree/fetch ceiling).
+The report says `COMPILER-COMPLETE`, because `kernel-only` requires nothing. To see what C would need,
+remove the `compiler:` block and generate again. The report then lists the missing roles and the
+missing `sp`, `ra`, and `zero` aliases.
+
+## Limitations
+
+See [the limits on registers](../../docs/limitations.md#registers-and-state) and
+[the limits of the QEMU target](../../docs/limitations.md#qemu-emulator).

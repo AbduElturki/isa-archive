@@ -11,7 +11,7 @@ TCGv_{{ tcg_type }} arch_pc;
 {%- if st.tcg %}
 TCGv_{{ st.tcg }} arch_{{ reg.name }}[{{ reg.count }}];   /* {{ reg.width }}-bit */
 {%- else %}
-/* {{ reg.name }} ({{ reg.width }}-bit): no TCG global — helper-only access via env-> */
+/* {{ reg.name }} ({{ reg.width }}-bit): no TCG global, helper-only access via env-> */
 {%- endif %}
 {% endfor %}
 {%- for csr in isa_reg.arch_csrs %}

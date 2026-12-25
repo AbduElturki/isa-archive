@@ -13,7 +13,7 @@ from .generators import targets as _targets
 # module (e.g. using isa_archive as a library) never mutates global logging state.
 _handler: "logging.StreamHandler | None" = None
 
-app = typer.Typer(help="ISA Archive: Modern ISA & Hardware Generator CLI")
+app = typer.Typer(help="Generate a simulator, a compiler, and other tools from an ISA described in YAML.")
 
 
 # The `-t` choices mirror the shared target taxonomy (generators/targets.py),
@@ -75,12 +75,12 @@ def _validate_targets(project) -> None:
 
 @app.command()
 def parse(
-    path: str = typer.Argument(..., help="Path to an ISA manifest file or a directory"),
+    path: str = typer.Argument(..., help="An ISA manifest, a Project manifest, or a directory"),
     uarch: List[str] = typer.Option([], "--uarch", "-u", help="Path(s) to uArch manifest(s)"),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Enable debug logging"),
     quiet: bool = typer.Option(False, "--quiet", "-q", help="Suppress info output"),
 ):
-    """Parse and validate manifests without generating any output."""
+    """Validate manifests without generating anything."""
     _setup_logging(verbose, quiet)
     try:
         p = pathlib.Path(path)
@@ -138,7 +138,7 @@ def generate(
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Enable debug logging"),
     quiet: bool = typer.Option(False, "--quiet", "-q", help="Suppress info output"),
 ):
-    """Generate hardware or software artifacts from parsed manifests."""
+    """Generate one target, or the default set with -t all."""
     _setup_logging(verbose, quiet)
     try:
         registry = Registry()
@@ -167,11 +167,11 @@ def generate(
 @app.command()
 def build(
     project: str = typer.Argument(..., help="Path to a Project manifest"),
-    only: List[str] = typer.Option([], "--only", help="Only run these target names (repeatable or comma-separated)"),
+    only: List[str] = typer.Option([], "--only", help="Generate only these targets (repeatable or comma-separated)"),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Enable debug logging"),
     quiet: bool = typer.Option(False, "--quiet", "-q", help="Suppress info output"),
 ):
-    """Generate everything a Project manifest configures, into the paths it specifies."""
+    """Generate every output that a Project manifest lists."""
     _setup_logging(verbose, quiet)
     try:
         registry, proj, project_dir, requested = load_project(project)
@@ -203,11 +203,11 @@ def build(
 
 @app.command()
 def init(
-    name: str = typer.Argument(..., help="ISA name (e.g. 'my-cpu')"),
-    xlen: int = typer.Option(32, "--xlen", help="Word width in bits (e.g. 32 or 64)"),
+    name: str = typer.Argument(..., help="ISA name, such as 'my-cpu'"),
+    xlen: int = typer.Option(32, "--xlen", help="Data width in bits: 8, 16, 32, 64, or 128"),
     output_dir: str = typer.Option(".", "--output-dir", "-o", help="Parent directory for the new project"),
 ):
-    """Scaffold a new ISA project with a working example."""
+    """Create a new ISA project with one working instruction."""
     import textwrap
     proj = pathlib.Path(output_dir) / name
     if proj.exists() and any(proj.iterdir()):

@@ -68,7 +68,7 @@ def write_generated(path, text: str, *, clang_format: bool = False) -> None:
     """Normalize (and optionally clang-format C/C++) then write a generated file.
 
     The single funnel every generator writes through, so output-quality rules
-    live in one place. ``clang_format`` is opt-in (the ``--format`` CLI flag);
+    live in one place. ``clang_format`` is opt-in (the ``--clang-format`` CLI flag);
     when off, the generated tree still ships a ``.clang-format`` so an adopter's
     editor/CI formats it consistently.
     """

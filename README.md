@@ -2,31 +2,33 @@
 
 <img src="banner.png" alt="ISA-Archive" width="100%">
 
-**Define a processor's instruction set once in YAML - generate its entire toolchain from that single source.**
+**Define a processor's instruction set once in YAML. Generate its simulator, compiler, assembler, hardware skeleton, and manual from that one source.**
 
 [![CI](https://github.com/abduelturki/isa-archive/actions/workflows/ci.yml/badge.svg)](https://github.com/abduelturki/isa-archive/actions/workflows/ci.yml)
 [![License: GPLv3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)
 ![status](https://img.shields.io/badge/status-alpha%200.1.0-orange.svg)
 
-[Quick start](#-quick-start) · [Tutorial](examples/tutorial/README.md) · [Docs](docs/README.md) · [Examples](#-examples) · [CLI](docs/cli.md)
+[Quick start](#quick-start) · [Tutorial](examples/tutorial/README.md) · [Docs](docs/README.md) · [Examples](#examples) · [CLI](docs/cli.md)
 
 </div>
 
-ISA-Archive is a manifest-driven generator for instruction-set architectures. You describe an
-ISA the way you'd describe a Kubernetes resource - `apiVersion` / `kind` / `metadata` / `spec` -
-writing each instruction's encoding and a one-line behavior. From that one description it generates:
+ISA-Archive generates a toolchain from a description of an instruction-set architecture (ISA).
+You write YAML manifests with the same `apiVersion`, `kind`, `metadata`, and `spec` envelope that
+Kubernetes uses. Each instruction gets an encoding and a short `behavior:`, often one line.
 
-- a **QEMU** system emulator (decodetree, TCG helpers, CPU model, a virt board, build glue)
-- a complete **LLVM** backend - a real `clang`/`llc` for your ISA
-- a standalone **assembler** + linker script
-- **SystemVerilog** datapath/RTL skeletons driven by a micro-architecture model
-- **C / Rust** inline-assembly intrinsics for calling custom instructions
-- standalone **C++** ISA-description headers (enums, decode, metadata) for your own models
-- **Markdown / HTML / PDF** reference manuals
+From those manifests, ISA-Archive generates:
 
-One YAML edit regenerates all of them, so your simulator, compiler, hardware model, and docs can
-never drift apart.
+- a **QEMU** system emulator, with a decoder, a CPU model, and a board
+- an **LLVM** backend that you build into `clang` and `llc`
+- a standalone **assembler** and a linker script
+- **SystemVerilog** datapath skeletons, based on a micro-architecture manifest
+- **C and Rust** inline-assembly intrinsics for your instructions
+- **C++** headers that decode, encode, and describe your instructions
+- **Markdown, HTML, and PDF** reference manuals
+
+When you change an encoding, you edit the YAML and regenerate. You don't update seven codebases by
+hand.
 
 <div align="center">
 
@@ -34,30 +36,23 @@ never drift apart.
 
 </div>
 
-> **Proven end to end.** The bundled `pico32` tutorial ISA is built from an empty directory; its
-> generated `clang` compiles `fib.c`, and the resulting binary runs on its generated
-> `qemu-system-pico32` and prints `fib(10) = 55`.
+> The bundled `pico32` ISA is tested from YAML to running program. A nightly CI job builds its
+> generated `clang` and its generated `qemu-system-pico32`, compiles `fib.c`, and runs the result,
+> which prints `fib(10) = 55`.
 
----
+## Who it's for
 
-## 👤 Who it's for
-
-ISA-Archive scales from one person to a whole silicon org - the value just shifts from *doing the
-work of a team* to *keeping every team in sync*.
-
-| Audience | What you get |
+| If you are | ISA-Archive gives you |
 |---|---|
-| **Solo researcher / engineer** | One YAML file → a runnable QEMU sim, a `clang` that compiles C, an FPGA-bound RTL skeleton, and a manual - none hand-written. Change an encoding, regenerate, re-run the benchmark. |
-| **Small team / startup** | A real bring-up toolchain *before* you have a compiler or DV team: QEMU as golden model, an assembler that boots silicon, an always-current manual for onboarding. |
-| **Established silicon org** | The **single source of truth**: architecture owns the YAML; sim, compiler, RTL, and docs are *derived*, so teams can't drift. The [`Project`](docs/yaml/project.md) manifest makes it governed - per-output policies, one `build` for CI, `--strict` as a coverage gate. |
-| **Teams with existing models** | Adopt slices, not the whole pipeline: the [`cpp-isa`](docs/yaml/types.md) headers drop one decode definition into an existing C++ performance/cycle model; C/Rust intrinsics give firmware typed wrappers. |
-| **Educators & learners** | The [tutorial](examples/tutorial/README.md) builds a working 32-bit CPU from an empty directory - from "what's an opcode" to "compile and run C on your own ISA". |
+| A researcher or a solo engineer | A simulator, a C compiler, an RTL skeleton, and a manual from one YAML source. Change an encoding, regenerate, and rerun your benchmark. |
+| A small hardware team | A simulator and an assembler before you have a compiler team, and a manual that matches the current encodings. |
+| A larger hardware organization | One YAML source that the architecture team owns. The [`Project`](docs/yaml/project.md) manifest records what each team's output directory receives, and `--strict` fails CI when the compiler loses a required instruction. |
+| A team with an existing C++ model | [Decoder and encoder headers](docs/targets/cpp-isa/README.md) that you can include without adopting the other targets. |
+| A student or a teacher | A [tutorial](examples/tutorial/README.md) that starts with an empty directory and ends with C running on your own CPU. |
 
----
+## Install
 
-## 📦 Install
-
-ISA-Archive uses [uv](https://github.com/astral-sh/uv) and requires Python ≥ 3.12.
+ISA-Archive needs Python 3.12 or later and [uv](https://github.com/astral-sh/uv).
 
 ```bash
 git clone https://github.com/abduelturki/isa-archive.git
@@ -65,36 +60,34 @@ cd isa-archive
 uv run isa-archive --help
 ```
 
-## 🚀 Quick start
+## Quick start
 
 ```bash
-# Validate a manifest (catches encoding collisions, bad field widths, typos, …)
+# Check a manifest without generating anything
 uv run isa-archive parse examples/tutorial/pico32-part4/isa.yaml
 
-# Generate one target into a directory
+# Generate one target
 uv run isa-archive generate -i examples/tutorial/pico32-part4/isa.yaml -t qemu -o build/qemu
 
-# Sub-targets emit just a slice
+# Generate part of a target
 uv run isa-archive generate -i examples/tutorial/pico32-part4/isa.yaml -t llvm-tablegen -o build/td
 
-# Generate everything at once
+# Generate the default set of targets
 uv run isa-archive generate -i examples/tutorial/pico32-part4/isa.yaml -t all -o build/
 
-# Or drive it all from a Project manifest - each target lands in its own path
+# Generate everything that a Project manifest lists, each into its own directory
 uv run isa-archive build examples/tutorial/pico32-part4/project.yaml
 
-# Scaffold a brand-new ISA to start from
+# Create a new ISA
 uv run isa-archive init my-cpu --xlen 32 --output-dir .
 ```
 
-**New here?** The [**pico32 tutorial**](examples/tutorial/README.md) builds a 32-bit CPU from an
-empty directory across four parts - simulate it, write assembly loops, compile C for it, then grow
-it with extensions.
+If you're new here, follow the [pico32 tutorial](examples/tutorial/README.md). It builds a 32-bit
+CPU in four parts: simulate it, write assembly loops, compile C, and add extensions.
 
-### What the YAML needs
+### The smallest useful manifest
 
-Three kinds in one file are enough to generate a simulator, an assembler, decode/encode headers, and
-a manual:
+Three kinds of manifest are enough to generate a simulator, an assembler, C++ headers, and a manual:
 
 ```yaml
 kind: ISA                                   # the root: name, data width, register files
@@ -106,7 +99,7 @@ spec:
     registers:
       - { name: r, width: 32, count: 16 }   # at least one register file
 ---
-kind: Schema                                # a bit-layout, shared by many instructions
+kind: Schema                                # a bit layout, shared by many instructions
 metadata: { name: RType }
 spec:
   length: 32                                # instruction width in bits
@@ -116,7 +109,7 @@ spec:
     - { name: rs1,    start: 12, width: 4, role: register, type: r }
     - { name: rs2,    start: 16, width: 4, role: register, type: r }
 ---
-kind: Instruction                           # one operation: schema + fixed bits + behavior
+kind: Instruction                           # one operation: schema, fixed bits, behavior
 metadata: { name: ADD }
 spec:
   schema: RType
@@ -124,130 +117,84 @@ spec:
   behavior: "rd = rs1 + rs2"
 ```
 
-- **Required** for any output: an `ISA` (with a register file), at least one `Schema`, and the
-  `Instruction`s that reference it - each with an opcode value and a one-line `behavior:`.
-- **Add as you need more:** `abi:` + `machine:` to get a full QEMU board and a C compiler;
-  [`Enum`](docs/yaml/types.md) / [`Constant`](docs/yaml/types.md) for named field values and opcodes;
-  [`Operand`](docs/yaml/types.md) / [`ScalarType`](docs/yaml/types.md) for structured fields and
-  custom element types; `state.csrs` + `trap:` for control/status registers and traps; a
-  [`uArch`](docs/yaml/uarch.md) manifest (`--uarch`) for the SystemVerilog block modules.
+Add more when you need it:
 
-Every field of every kind is in the [manifest reference](docs/yaml/README.md); split it across files
-with `includes:` and reuse a base with `extends:`.
+| To get | Add |
+|---|---|
+| A C compiler | An `abi:` block, register aliases, and [compiler roles](docs/targets/compiler/roles-and-coverage.md) |
+| Your own memory map and devices in QEMU | A [`machine:`](docs/yaml/isa.md#machine) block |
+| Names instead of numbers for opcodes and fields | [`Constant` and `Enum`](docs/yaml/types.md) manifests |
+| Structured values and custom element types | [`Operand` and `ScalarType`](docs/yaml/types.md) manifests |
+| Control registers and traps | [`state.csrs`](docs/yaml/isa.md#statecsrs) and a [`trap:`](docs/yaml/isa.md#trap) block |
+| SystemVerilog modules | A [`uArch`](docs/yaml/uarch.md) manifest, passed with `--uarch` |
 
----
+To split an ISA across files, use `includes:`. To build on another ISA, use `extends:`. The
+[manifest reference](docs/yaml/README.md) describes every field.
 
-## ⚙️ How it works
+## How it works
 
-An ISA is a small set of manifests that reference each other by name:
-
-```yaml
-# A bit-layout shared by many instructions
-kind: Schema
-metadata: { name: RType }
-spec:
-  length: 32
-  fields:
-    - { name: opcode, start: 0,  width: 7, role: opcode }
-    - { name: rd,     start: 7,  width: 5, role: register, type: gpr }
-    - { name: funct3, start: 12, width: 3, role: constant, type: enum.F3_ALU }
-    - { name: rs1,    start: 15, width: 5, role: register, type: gpr }
-    - { name: rs2,    start: 20, width: 5, role: register, type: gpr }
-    - { name: funct7, start: 25, width: 7, role: constant, type: enum.F7_ALU }
----
-# One instruction = a schema + fixed field values + a behavior
-kind: Instruction
-metadata: { name: ADD }
-spec:
-  schema: RType
-  opcode: OP
-  funct3: F3_ALU.ADD_SUB
-  funct7: F7_ALU.BASE
-  behavior: "rd = rs1 + rs2"
-```
-
-The `behavior` field is a small Python-like DSL. ISA-Archive parses it into an intermediate
-representation and lowers it per backend: to **C/TCG** for the QEMU helper, to **SystemVerilog**
-for the datapath, and to **LLVM instruction-selection patterns** for the compiler. The same field
-placements drive the decoder, the assembler, and the encoder. You write the semantics once; every
-backend reads from it.
-
-### The behavior DSL
+The `behavior:` field is a small language that uses Python syntax. ISA-Archive parses it once and
+translates it for each target: C for the QEMU helpers, SystemVerilog for the datapath, and
+instruction-selection patterns for LLVM. The field positions in the `Schema` drive the decoder, the
+assembler, and the encoder.
 
 ```yaml
-behavior: "rd = rs1 + rs2"                       # ALU op
-behavior: "rd = rs1 | (rs2 << shamt)"            # shifts, bitwise
-behavior: "rd = sext(mem32[rs1 + imm])"          # sign-extended word load
-behavior: "mem8[rs1 + imm] = rs2"                # byte store
-behavior: |                                      # set-less-than (0/1 result)
+behavior: "rd = rs1 + rs2"                       # ALU operation
+behavior: "rd = rs1 | (rs2 << shamt)"            # shift and OR
+behavior: "rd = mem32[rs1 + imm]"                # load a word
+behavior: "mem8[rs1 + imm] = rs2[0:8]"           # store a byte
+behavior: |                                      # set to 1 or 0
   if signed(rs1) < signed(rs2):
       rd = 1
   else:
       rd = 0
-behavior: |                                      # conditional branch (writes pc)
+behavior: |                                      # conditional branch
   if rs1 != rs2:
       pc = pc + sext({imm_12, imm_11, imm_10_5, imm_4_1, 0}, 13)
 ```
 
-`{a, b, …}` is bit-concatenation (used to reassemble split immediates), `x[lo:hi]` slices, and
-`sext`/`zext`/`signed` adapt to the destination width. Full grammar:
-[the behavior DSL reference](docs/yaml/behavior.md).
+`{a, b}` joins bits, and `x[lo:hi]` takes a bit slice. The
+[behavior language reference](docs/yaml/behavior.md) has the full grammar.
 
-**Validation, before any code is generated.** The loader rejects malformed manifests with a named,
-located error - overlapping or out-of-range bit fields, register fields with no register file,
-duplicate instruction encodings (decoder collisions), undeclared behavior variables, unknown YAML
-keys, and immediate-width mismatches. The LLVM backend also emits a **compiler-coverage report**
-and, with `--strict`, fails if a target profile (`c-baremetal`, `kernel-only`, …) is missing a
-role it requires.
+The loader checks manifests before any generator runs. It rejects overlapping bit fields, duplicate
+encodings, unknown YAML keys, undeclared variables, and assignments whose widths don't match. Each
+error names the manifest that caused it.
 
----
-
-## 🧩 Manifest kinds
+## Manifest kinds
 
 | Kind | Declares | Reference |
 |---|---|---|
-| `ISA` | The root: data width, register files, CSRs, ABI, machine layout, target identity, includes | [isa.md](docs/yaml/isa.md) |
-| `Schema` | One instruction bit-layout, reused by many instructions | [schemas.md](docs/yaml/schemas.md) |
-| `Instruction` | One operation: schema + fixed field values + behavior | [instructions.md](docs/yaml/instructions.md) |
-| `Operand` | A structured value type with named bit-fields | [types.md](docs/yaml/types.md) |
-| `Enum` | Named values for a field (`F3_ALU.ADD_SUB`) | [types.md](docs/yaml/types.md) |
-| `Constant` | A named number (`opcode: OP`) | [types.md](docs/yaml/types.md) |
-| `ScalarType` | A custom element type (sub-byte int, FP8, tf32, …) a register `type:` can name | [types.md](docs/yaml/types.md) |
-| `BehaviorFunc` | A reusable, typed function callable inside `behavior:` strings | [behavior.md](docs/yaml/behavior.md#reusable-functions-kind-behaviorfunc) |
-| `uArch` | A micro-architecture: functional blocks with latency/count/handled exec-types | [uarch.md](docs/yaml/uarch.md) |
-| `Project` | A build config: which targets to generate, and where | [project.md](docs/yaml/project.md) |
+| `ISA` | The root: data width, register files, CSRs, ABI, and machine layout | [isa.md](docs/yaml/isa.md) |
+| `Schema` | One instruction bit layout | [schemas.md](docs/yaml/schemas.md) |
+| `Instruction` | One operation: a schema, fixed field values, and a behavior | [instructions.md](docs/yaml/instructions.md) |
+| `Operand` | A structured value with named bit fields | [types.md](docs/yaml/types.md) |
+| `Enum` | Named values for a field, such as `F3_ALU.ADD_SUB` | [types.md](docs/yaml/types.md) |
+| `Constant` | A named number, such as `opcode: OP` | [types.md](docs/yaml/types.md) |
+| `ScalarType` | A custom element type, such as an 8-bit float | [types.md](docs/yaml/types.md) |
+| `BehaviorFunc` | A function that you can call from any `behavior:` | [behavior.md](docs/yaml/behavior.md#reusable-functions) |
+| `uArch` | A micro-architecture: functional blocks and their latencies | [uarch.md](docs/yaml/uarch.md) |
+| `Project` | A build configuration: which targets to generate, and where | [project.md](docs/yaml/project.md) |
 
-Manifests split across files (`includes:` globs) and extend each other (`extends:`), so an
-extension inherits a base ISA's registers, schemas, ABI, and target identity and just adds what's new.
-
-## 🎯 Generation targets
+## Generation targets
 
 | Target | `-t` | Output |
 |---|---|---|
-| QEMU system emulator (mirrors the QEMU source tree) | `qemu` | `target/{isa}/`, `hw/{isa}/`, `configs/`, `patch_qemu.sh`, `INTEGRATE.md` |
-| QEMU ISA semantics only (flat) | `qemu-isa` | decode / helpers / trans / arch / translate / cpu |
-| LLVM backend (mirrors the LLVM source tree) | `llvm` | `llvm/lib/Target/{ISA}/`, `COMPILER_COVERAGE.md`, `patch_llvm.sh` |
-| Standalone assembler + linker script | `asm` | `{isa}_asm.py`, `linker.ld` |
-| C / Rust intrinsics + structs + CSR headers | `c` · `rust` | `{isa}_intrinsics.{h,rs}`, `{isa}_structs.*`, `{isa}_csrs.*` |
-| C++ ISA-description headers (enums + decode + encode + metadata) | `cpp-isa` | `{Isa}.h`, `{Isa}Enums.h`, `{Isa}InstrInfo.h`, `{Isa}Decoder.h`, `{Isa}Encoder.h` |
-| SystemVerilog datapath / RTL skeleton | `verilog` | `{isa}_operands.sv`, per-block modules, top module |
-| Reference manual | `docs` | `{isa}_reference.md` / `.html` / `.pdf` |
-| Everything except the full `qemu` tree and `cpp-isa` | `all` | `verilog`, `llvm`, `c`, `rust`, `docs`, `qemu-isa` |
+| QEMU system emulator | `qemu` | `target/{isa}/`, `hw/{isa}/`, `configs/`, `patch_qemu.sh`, `INTEGRATE.md` |
+| LLVM backend | `llvm` | `llvm/lib/Target/{ISA}/` with `COMPILER_COVERAGE.md`, `patch_llvm.sh`, `INTEGRATE.md` |
+| Assembler and linker script | `asm` | `{isa}_asm.py`, `linker.ld` |
+| C or Rust intrinsics | `c`, `rust` | `{isa}_intrinsics`, `{isa}_structs`, and `{isa}_csrs` files |
+| C++ ISA headers | `cpp-isa` | `{Isa}.h` and the headers that it includes |
+| SystemVerilog | `verilog` | `{isa}_operands.sv`, one module per block, and a top module |
+| Reference manual | `docs` | `{isa}_reference.md`, `.html`, or `.pdf` |
+| Default set | `all` | `verilog`, `llvm`, `c`, `rust`, `docs`, and `qemu-isa` |
 
-**Parent targets have sub-targets** that emit a subset - usable with `-t` or in a Project:
-`qemu` → `qemu-isa` · `qemu-machine` · `qemu-build`,
-`llvm` → `llvm-tablegen` · `llvm-backend` · `llvm-mc`,
-`docs` → `docs-md` · `docs-html` · `docs-pdf`.
+`qemu`, `llvm`, and `docs` also have sub-targets that generate part of the output, such as
+`qemu-isa` and `llvm-tablegen`. The [CLI reference](docs/cli.md#targets) lists them all.
 
-Generated C/C++ is whitespace-clean by default and ships a `.clang-format`; pass `--clang-format`
-to run clang-format at generation time.
+## Project builds
 
-## 🛠️ Project builds
-
-A `Project` manifest is a checked-in build config - the ISAs/uArchs you use and a list of
-`{ target, output }` entries - so a single command lands every artifact in its place. Re-running
-regenerates each output; a per-entry policy (`overwrite` / `skip` / `error`) lets you freeze paths
-you've hand-integrated.
+A `Project` manifest records which targets to generate and where each one goes, so one command
+updates every output:
 
 ```yaml
 kind: Project
@@ -256,9 +203,9 @@ spec:
   isas:  [ isa.yaml ]
   uarch: [ uarch.yaml ]
   generate:
-    - { target: qemu,          output: build/qemu }       # full QEMU source tree
-    - { target: llvm-tablegen, output: build/llvm-td }    # just the *.td files
-    - { target: cpp-isa,       output: build/model }      # C++ description headers
+    - { target: qemu,          output: build/qemu }
+    - { target: llvm-tablegen, output: build/llvm-td }
+    - { target: cpp-isa,       output: build/model }
     - { target: qemu-machine,  output: build/board, on_exist: skip }
 ```
 
@@ -267,75 +214,61 @@ uv run isa-archive build project.yaml
 uv run isa-archive build project.yaml --only qemu,llvm-tablegen
 ```
 
-Details: [docs/yaml/project.md](docs/yaml/project.md).
+If you edited an output by hand, set `on_exist: skip` so that `build` leaves it alone. The
+[Project reference](docs/yaml/project.md) describes every option.
 
----
-
-## 🧪 Examples
+## Examples
 
 | Example | What it shows |
 |---|---|
-| [`examples/tutorial/`](examples/tutorial/README.md) | **pico32** - a 32-bit CPU built across four narrated parts (simulate → assembly → compile C → extend). Part 4 adds independent `extends:` layers: `mul` (hardware multiply), `fp` (float register class + hard-float ABI), `sys` (CSRs). |
-| [`examples/npu-probe/`](examples/npu-probe/README.md) | A deliberately non-CPU target - big-endian, 128-bit vector and 1-bit predicate register files, a stack-less `kernel-only` profile - that demonstrates the tool's support for accelerators, not just CPUs. |
+| [`examples/tutorial/`](examples/tutorial/README.md) | pico32, a 32-bit CPU built in four parts. Part 4 adds three extensions: multiply, floating point, and control registers. |
+| [`examples/npu-probe/`](examples/npu-probe/README.md) | A big-endian accelerator with vector, tile, and 1-bit predicate registers, and no stack. |
 
-[`examples/tutorial/scripts/`](examples/tutorial/scripts/) automates the end-to-end QEMU + LLVM
-build the tutorial walks through by hand.
+## Documentation
 
-## 📚 Documentation
-
-Full docs live in [`docs/`](docs/README.md):
-
-| | |
+| Page | Read it to |
 |---|---|
-| [Quickstart](docs/getting-started/quickstart.md) | First success in five minutes, no toolchain builds |
-| [**Tutorial**](examples/tutorial/README.md) | Build pico32 from scratch: simulate it, then compile C for it |
-| [Concepts](docs/getting-started/concepts.md) | The manifest model and the generation pipeline |
-| [Manifest reference](docs/yaml/README.md) | Every YAML kind, field by field, plus the [behavior DSL](docs/yaml/behavior.md) |
-| [CLI reference](docs/cli.md) | Every command, flag, and target |
-| [QEMU guide](docs/targets/qemu/README.md) · [Compiler guide](docs/targets/compiler/README.md) | The generated simulator and compiler, and how to build them |
-| [Target guides](docs/targets/README.md) | Assembler · intrinsics · SystemVerilog · reference manuals · C++ ISA headers |
-| [Developer docs](docs/development/README.md) | How it's built (architecture) and how to extend it |
+| [Quickstart](docs/getting-started/quickstart.md) | Try the tool without building QEMU or LLVM |
+| [Tutorial](examples/tutorial/README.md) | Build pico32 yourself |
+| [Concepts](docs/getting-started/concepts.md) | Learn how manifests become a toolchain |
+| [Manifest reference](docs/yaml/README.md) | Look up a YAML field |
+| [CLI reference](docs/cli.md) | Look up a command or a flag |
+| [Target guides](docs/targets/README.md) | Use a generated simulator, compiler, or other output |
+| [Limitations](docs/limitations.md) | Check what isn't supported yet |
+| [Developer docs](docs/development/README.md) | Change ISA-Archive itself |
 
-## 🗂️ Project layout
+## Project layout
 
 ```
-docs/                 ← User-facing documentation (getting-started, yaml, qemu, compiler, targets)
-examples/             ← pico32 tutorial (parts 1-4 + mul/fp/sys + scripts) and the npu-probe target
+docs/                 user documentation
+examples/             the pico32 tutorial and the accelerator example
 src/isa_archive/
-  cli.py              ← Typer CLI: parse / generate / build / init
-  models/             ← Pydantic manifest models (ISA, Schema, Instruction, uArch, Project, …)
+  cli.py              the parse, generate, build, and init commands
+  models/             one Pydantic model per manifest kind
   compiler/
-    loader.py         ← Loads & validates manifests; load_isa / load_uarch / load_project
-    behavior.py       ← The behavior DSL → intermediate representation
-    backends/         ← IR → C/TCG, SystemVerilog, LLVM DAG patterns
-  generators/         ← Per-target generators (qemu, llvm, asm, sv, software, docs, cpp_isa)
-    targets.py        ← The target/sub-target taxonomy shared by `generate` and `build`
-    templates/        ← Jinja templates per backend
-tests/                ← pytest unit + integration suite
+    loader.py         loads and validates manifests
+    behavior.py       parses and analyzes behaviors
+    backends/         translates behaviors to C, TCG, SystemVerilog, and LLVM patterns
+  generators/         one generator per target
+    targets.py        the list of targets and sub-targets
+    templates/        Jinja templates
+tests/                the pytest suite
 ```
 
-## 🔧 Development
+## Development
 
 ```bash
-uv run pytest -q                      # the full suite
-uv run pytest tests/test_cpp_isa.py -q
+uv run pytest -q
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
+[CONTRIBUTING.md](CONTRIBUTING.md) covers setup and the rules that every change follows.
 
-## ⚠️ Current limitations
+## Status
 
-ISA-Archive is **alpha (0.1.0)** - the manifest schema, CLI, and generated output may change
-between versions. A guiding principle ensures predictability: generation **fails loudly** when
-a manifest asks for something a backend can't model, naming the instruction - never silent wrong
-output.
+ISA-Archive is alpha software, version 0.1.0. The manifest format, the CLI, and the generated output
+may change between versions. [Limitations](docs/limitations.md) lists what each target can't do yet.
 
-Every current boundary - by tool area (behavior DSL, registers, encodings, …) and by target (QEMU,
-LLVM, assembler, C++ headers, intrinsics, SystemVerilog, manuals) - is consolidated in one place:
+## License
 
-**→ [docs/limitations.md](docs/limitations.md)**
-
-## ⚖️ License
-
-- **Tool source:** GNU GPLv3 (see [LICENSE](LICENSE)).
-- **Generated output:** owned entirely by you. Provided "as is", without warranty of any kind.
+- The tool is licensed under the GNU GPLv3. See [LICENSE](LICENSE).
+- You own the generated output. It is provided "as is", without warranty of any kind.

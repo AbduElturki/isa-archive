@@ -1,19 +1,18 @@
-# {{ isa_name }} — C++ ISA description headers
+# {{ isa_name }}: C++ ISA description headers
 
-Header-only, standalone **C++17** (standard library only). These headers *describe*
-the {{ isa_name }} instruction set so you can build a functional or cycle model on top —
-they do not execute instructions or model state.
+These C++17 headers describe the {{ isa_name }} instruction set. They need only the standard library.
+They don't execute instructions. Use them to build a functional model or a cycle model.
 
 ## Files
 
-| Header | Contents |
+| File | Contents |
 |---|---|
-| `{{ cls }}Enums.h` | `enum class Op` (one per instruction) + `mnemonic()`; `RegClass`; `Category`; `OperandKind` |
-| `{{ cls }}InstrInfo.h` | `struct InstrInfo` / `OperandInfo` + `info(Op)` — opcode, mask/match, operands, category, exec_type, behavior string, latency |
-| `{{ cls }}Decoder.h` | `decode(word) -> Op`, `get_bits()` / `sext()`, `decode_imm(op, word)` |
-| `{{ cls }}Encoder.h` | `encode_<OP>(operands…) -> word`, one per instruction — the inverse of the decoder |
-| `{{ cls }}.h` | umbrella include |
-| `example_main.cpp` | a runnable example |
+| `{{ cls }}.h` | The umbrella header, which includes the four below |
+| `{{ cls }}Enums.h` | `Op`, `RegClass`, `Category`, `OperandKind`, and `mnemonic()` |
+| `{{ cls }}InstrInfo.h` | `info(Op)`, which returns the opcode, mask, match, operands, category, behavior string, and latency |
+| `{{ cls }}Decoder.h` | `decode(word)`, `decode_imm(op, word)`, `get_bits()`, and `sext()` |
+| `{{ cls }}Encoder.h` | One `encode_<OP>(operands...)` function per instruction |
+| `example_main.cpp` | An example that you can run |
 
 ## Use
 
@@ -24,27 +23,26 @@ using namespace {{ ns }};
 Op op = decode(word);
 const InstrInfo &i = info(op);
 
-// Register operands: read the index out of the word using the field descriptor.
+// Register operands: use the field descriptor to read the index from the word.
 for (unsigned k = 0; k < i.num_operands; ++k) {
     const OperandInfo &o = i.operands[k];
     if (o.kind == OperandKind::Reg)
-        unsigned idx = get_bits(word, o.start, o.width);   // e.g. gpr index
+        unsigned idx = get_bits(word, o.start, o.width);   // register index
 }
 
-// Immediates (split fields and sign-extension handled for you):
+// Immediates: split fields are joined and signs are extended.
 int64_t imm = decode_imm(op, word);
 
-// Cycle model: each instruction carries a latency from the uArch.
+// Cycle model: each instruction has a latency from the uArch.
 uint32_t cycles = i.latency;
 ```
 
-The `latency` and `exec_type` fields come from the uArch manifest passed with
-`--uarch`; without one, `latency` defaults to `1`.
+`latency` comes from the uArch manifest that you pass with `--uarch`. Without one, it is `1`.
 
-## Regenerating
+## Regenerate
+
+Don't edit these headers by hand. Change the manifests and run:
 
 ```sh
 isa-archive generate --isa <isa>.yaml [--uarch <uarch>.yaml] -t cpp-isa -o build/cpp
 ```
-
-Do not edit the generated headers by hand — regenerate from the manifests.

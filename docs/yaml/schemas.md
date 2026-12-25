@@ -1,15 +1,15 @@
-# Schema - an instruction bit layout
+# Schema
 
-A Schema names the bit positions an instruction format uses. Many
-instructions share one schema: all of RISC-V's register-register ALU ops are
-one "R-type" schema with different fixed values.
+A `Schema` names the bit positions in an instruction format. Many instructions share one schema. In
+RISC-V, for example, every register-to-register ALU operation has the same layout with different
+fixed values.
 
 ```yaml
 apiVersion: isa-archive/v1
 kind: Schema
 metadata:
   name: RType
-  description: Register-register - rd ← rs1 op rs2
+  description: "Register-register: rd ← rs1 op rs2"
 spec:
   length: 32
   compiler: { roles: [alu_rr] }          # optional, see "Compiler roles"
@@ -26,39 +26,32 @@ spec:
 
 ## `length`
 
-The instruction width in bits. **All schemas in one ISA share one length**
-(no variable-length encodings yet). Any uniform width up to 512 bits works
-for the compiler; the QEMU simulator fetches up to 64-bit words and rejects
-wider encodings with an explanatory error.
+The width of the instruction in bits, up to 512. All schemas in an ISA must have the same length.
 
-## Fields
+## `fields`
 
-Each field is `{name, start, width, role}` plus an optional `type`. `start`
-is the least-significant bit (bit 0 is the LSB of the instruction word);
-fields must not overlap and must fit within `length`.
+Each field has a `name`, a `start`, a `width`, a `role`, and sometimes a `type`. `start` is the
+field's lowest bit, and bit 0 is the lowest bit of the instruction. Every schema that an instruction
+uses needs an `opcode` field.
 
-| `role` | The bits hold… | `type` |
+| `role` | The bits hold | `type` |
 |---|---|---|
-| `opcode` | the instruction's opcode, filled from its `opcode:` | - |
-| `constant` | a per-instruction fixed value (`funct3: …`) | optional `enum.<Enum>` |
-| `reserved` | always zero | - |
-| `register` | an index into a register file | **required**: the file name (`gpr`) |
-| `immediate` | an operand value | `signed`, `enum.<Enum>`, or `struct.<Operand>` |
+| `opcode` | The instruction's `opcode:` value | None |
+| `constant` | A fixed value that each instruction sets | Optional: `enum.<Enum>` |
+| `reserved` | Zero | None |
+| `register` | An index into a register file | Required: the name of the file, such as `gpr` |
+| `immediate` | A value | Optional: `signed`, `enum.<Enum>`, or `struct.<Operand>` |
 
-The field *name* is how behaviors refer to it: a schema with fields `rd`,
-`rs1`, `rs2` lets an instruction say `behavior: "rd = rs1 + rs2"`. Names are
-yours to choose - nothing is special about `rd`/`rs1`.
+Behaviors refer to a field by its name. You choose the names, and `rd` and `rs1` have no special
+meaning.
 
-An `immediate` typed `signed` is sign-extended where the behavior asks for it
-and gets a signed operand type in the compiler; untyped immediates are
-unsigned.
+An immediate with no type is unsigned. If you type it `signed`, it is sign-extended.
 
 ## Split immediates
 
-Hardware often scatters an immediate's bits to keep register fields in fixed
-positions. Name the pieces `imm_<high>` or `imm_<high>_<low>` (the bit range
-of the *logical* immediate each piece carries) and the tool reassembles them
-everywhere - decoder, compiler patterns, fixups, assembler:
+Hardware often scatters the bits of an immediate so that the register fields stay in one place. Name
+each piece `imm_<high>_<low>` after the bits of the full value that it holds, or `imm_<bit>` for a
+single bit:
 
 ```yaml
 # A 13-bit branch offset, bit 0 implied zero, scattered across four fields
@@ -74,8 +67,8 @@ fields:
   - { name: imm_12,   start: 31, width: 1, role: immediate }
 ```
 
-In the behavior you reassemble the logical value with bit concatenation -
-note the literal `0` supplying the implied bit 0:
+In the behavior, join the pieces from the highest bits to the lowest. Here the final `0` supplies
+bit 0, which the instruction doesn't store:
 
 ```yaml
 behavior: |
@@ -83,29 +76,31 @@ behavior: |
       pc = pc + sext({imm_12, imm_11, imm_10_5, imm_4_1, 0}, 13)
 ```
 
-The widths must be consistent: each piece's `width` must match its name's bit
-range, or validation fails.
+The assembler and the LLVM backend also use these names to place the bits.
+
+> **Warning:** Make each piece's `width` match the range in its name. The loader doesn't check this,
+> and a mismatch produces wrong encodings.
 
 ## `constraints`
 
-Decode-time checks, written in the same expression language as behaviors.
-They become rejection checks in the QEMU decoder (the instruction faults as
-illegal, with your message logged) and assertions in the generated intrinsics:
+A constraint is a condition that the operands must meet:
 
 ```yaml
 constraints:
   - { expr: "rs1 != rs2", message: "source registers must differ" }
-  - "imm % 4 == 0"            # string shorthand - message defaults to the expr
+  - "imm % 4 == 0"            # short form: the message is the expression
 ```
 
-## Schema-level compiler roles
+QEMU rejects an instruction that breaks a constraint as illegal and logs your message. The C and Rust
+intrinsics check it with an assertion.
 
-`compiler: { roles: [...] }` on a schema declares the *shape* of every
-instruction using it - e.g. "everything in this format is a register-register
-ALU op" (`alu_rr`) or "everything here is a conditional branch" (`branch`).
-The specific operation still comes from each instruction's behavior. See
-[compiler roles & coverage](../targets/compiler/roles-and-coverage.md).
+## `compiler.roles`
 
-## Current boundaries
+A role on a schema tells the LLVM backend what kind of instruction uses this format, such as `alu_rr`
+for register-to-register arithmetic or `branch` for conditional branches. The specific operation
+still comes from each behavior. See
+[roles and coverage](../targets/compiler/roles-and-coverage.md).
 
-This project's boundaries are consolidated in one place - see [Limitations](../limitations.md#instruction-encodings).
+## Limitations
+
+See [the limits on instruction encodings](../limitations.md#instruction-encodings).

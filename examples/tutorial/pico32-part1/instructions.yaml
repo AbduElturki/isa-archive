@@ -1,4 +1,4 @@
-# pico32 instructions (part 1) — just enough to print a character:
+# pico32 instructions (part 1): just enough to print a character:
 # build an address (LUI + ADDI), put a byte somewhere (SW), and ADD because
 # every CPU since the dawn of time has had an ADD.
 
@@ -33,7 +33,7 @@ apiVersion: isa-archive/v1
 kind: Instruction
 metadata:
   name: LUI
-  description: Load upper immediate — set the top 20 bits of a register
+  description: "Load upper immediate: set the top 20 bits of a register"
 spec:
   schema: UType
   opcode: 0x37

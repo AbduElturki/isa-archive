@@ -1,8 +1,10 @@
-# Operand, Enum, Constant, ScalarType
+# Constant, Enum, Operand, and ScalarType
 
-Small kinds that keep the big ones readable.
+These kinds give names to numbers and structure to values.
 
-## Constant - a named number
+## Constant
+
+A `Constant` names a number:
 
 ```yaml
 apiVersion: isa-archive/v1
@@ -11,10 +13,11 @@ metadata: { name: STORE, description: memory store opcode }
 spec: { value: 0x23, width: 7 }
 ```
 
-Referenced by bare name wherever a fixed value is needed:
-`opcode: STORE`.
+Use the name wherever a fixed value goes, such as `opcode: STORE`.
 
-## Enum - named values for a field
+## Enum
+
+An `Enum` names the values of a field:
 
 ```yaml
 apiVersion: isa-archive/v1
@@ -25,15 +28,14 @@ spec:
   values: { BEQ: 0, BNE: 1, BLT: 4, BLTU: 6 }
 ```
 
-Two reference forms:
-- on a schema field: `type: enum.F3_BRANCH` - documents what the field means
-  and validates fills against the member list;
-- in an instruction: `funct3: F3_BRANCH.BEQ`.
+You can refer to it in two places:
 
-## Operand - a structured value type
+- On a schema field, `type: enum.F3_BRANCH` says which values the field takes.
+- In an instruction, `funct3: F3_BRANCH.BEQ` sets the field.
 
-An Operand gives internal structure to a value: named bit-fields, optionally
-nested, with constraints.
+## Operand
+
+An `Operand` gives a value named bit fields, like a struct. Operands can contain other operands.
 
 ```yaml
 apiVersion: isa-archive/v1
@@ -50,34 +52,26 @@ spec:
     - { expr: "lo != hi", message: "Vec2 lanes must be distinct" }
 ```
 
-Operands appear in three places:
+You can use an operand in three places:
 
-1. **Behaviors** - construct and access them like structs:
+- **In a behavior**, build it and read its fields:
+
    ```yaml
    behavior: |
      v = Vec2(rs1, rs2)
      rd = v.lo + v.hi
    ```
-2. **Immediate fields** - a schema field typed `struct.Vec2` decodes into the
-   structured form.
-3. **Register files** - `type: Vec2` on a register file declares that its
-   registers hold this structure (the compiler treats the file as opaque
-   `i<width>` storage; behaviors get the fields).
 
-They also become real `struct`s in the generated C/Rust headers
-([`-t c` / `-t rust`](../targets/intrinsics/README.md)), so software constructs the
-same values the hardware decodes.
+- **In an immediate field**, set the field's type to `struct.Vec2`.
+- **In a register file**, set `type: Vec2`. Behaviors can read the fields, and the compiler treats
+  the registers as plain bits.
 
-## ScalarType - a custom element type
+The [C and Rust headers](../targets/intrinsics/README.md) define a matching struct for each operand.
 
-The built-in element types (`i8`…`i128`, `f16`/`bf16`/`f32`/`f64`/`f128`) cover
-integer and IEEE-float ISAs. A `kind: ScalarType` adds one the table doesn't
-carry - sub-byte ints, FP8 formats, `tf32`, … - so a [register file's](isa.md)
-`type:` can name it:
+## ScalarType
 
-Each backend speaks a different language, so the type name (and the **header** that
-provides it, when it isn't a built-in) are declared **per backend**, each part
-optional. Providing a backend's `(type, include)` *enables* the type there.
+The built-in element types are the integers `i8` to `i128` and the floats `f16`, `bf16`, `f32`,
+`f64`, and `f128`. A `ScalarType` adds another, such as an 8-bit float:
 
 ```yaml
 apiVersion: isa-archive/v1
@@ -100,25 +94,27 @@ spec:
 - { name: qreg, width: 8, count: 16, type: fp8_e4m3 }
 ```
 
-Every representation is **optional** - a type declares only the backends it supports:
+Each target needs its own name for the type, and every name is optional:
 
-- **`llvm_mvt`** - omit and the type has no LLVM value type, so register files using it
-  stay simulator-only (the symmetric counterpart of an absent `c_type`). LLVM uses
-  built-in MVTs and emits no header, so there is no LLVM include.
-- **`c_type` / `c_include`** - the C type QEMU computes with and its header. With a
-  `c_type`, QEMU arithmetic on the type is enabled and the header is `#include`d in the
-  generated helpers; with `c_type: null` the type **stores and moves** but has no host
-  arithmetic (like the built-in `f16`).
-- **`cpp_type` / `cpp_include`** - the C++ type for the cpp-isa headers and its header,
-  each defaulting to the C equivalent. cpp-isa emits the `#include` plus a
-  `using <file>_elem_t = <cpp_type>;` typedef per register file.
+| Field | Used by | If you leave it out |
+|---|---|---|
+| `llvm_mvt` | LLVM | Register files with this type run only in the simulator |
+| `c_type` | QEMU | The type can be loaded, stored, and copied, but not used in arithmetic |
+| `c_include` | QEMU | No header is included. Set it if `c_type` isn't a built-in C type. |
+| `cpp_type` | `cpp-isa` | `c_type` is used |
+| `cpp_include` | `cpp-isa` | `c_include` is used |
 
-An include is written with its delimiters (`<fp8.h>` or `"fp8.h"`), or bare (`fp8.h`,
-emitted as `<fp8.h>`). Genuinely novel numerics (fixed-point, posit) still need custom
-lowering and are out of scope. The [`npu-probe`](../../examples/npu-probe/) example
-declares `fp8_e4m3` with a C type + header and types its `qreg`/`tile` files with it.
+Write a header with its delimiters, as in `"<fp8.h>"`. A bare name such as `fp8.h` becomes `<fp8.h>`.
+You supply the header itself.
 
-## All three together
+`arith_class` is `int` or `ieee_float`. Other number systems, such as fixed-point and posit, aren't
+supported. [`npu-probe`](../../examples/npu-probe/README.md) declares an 8-bit float and uses it for
+two register files.
+
+## Example
+
+This file declares a constant, an enum, a schema that uses the enum, and an instruction that uses all
+three:
 
 ```yaml
 apiVersion: isa-archive/v1
@@ -154,6 +150,3 @@ spec:
   behavior: "rd = {rs2[0:16], rs1[0:16]}"
   description: "rd ← {rs2[15:0], rs1[15:0]}"
 ```
-
-Operands map cleanly onto register files (`maps_to_state:`) and nest, so a
-packed pair can name a register-file element directly.

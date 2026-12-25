@@ -26,7 +26,7 @@ spec:
       - name: preg          # 1-bit predicates: helper-only, masked writes
         width: 1
         count: 8
-      - name: qreg          # fp8 scalar file — element type from a kind: ScalarType
+      - name: qreg          # fp8 scalar file: element type from a kind: ScalarType
         width: 8
         count: 16
         type: fp8_e4m3

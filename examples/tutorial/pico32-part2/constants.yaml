@@ -1,4 +1,4 @@
-# Named opcodes and function-code enums — no more magic numbers in
+# Named opcodes and function-code enums, so there are no magic numbers in
 # instruction definitions.
 
 apiVersion: isa-archive/v1

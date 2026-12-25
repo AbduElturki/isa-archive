@@ -1,4 +1,4 @@
-# Test fixture — NOT a user-facing example.
+# Test fixture, NOT a user-facing example.
 #
 # A minimal MIPS-flavoured ISA that exercises the generated-compiler paths
 # pico32 deliberately can't: OR-based constant materialization (hi_lo_or, via an

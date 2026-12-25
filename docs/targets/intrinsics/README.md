@@ -1,21 +1,25 @@
-# C and Rust intrinsics (`-t c`, `-t rust`)
+# C and Rust intrinsics
 
 ```sh
 isa-archive generate --isa my-isa/isa.yaml -t c    -o build/sw
 isa-archive generate --isa my-isa/isa.yaml -t rust -o build/sw
 ```
 
-## Files generated
+These headers let C and Rust programs use your instructions directly. Some instructions have no
+matching C operation, so a wrapper is the only way to reach them. The doc comment on each wrapper says
+when that is the case.
 
-Three files per language (`.h` for `-t c`, `.rs` for `-t rust`):
+## Generated files
 
-| File | Purpose |
+`-t c` writes `.h` files, and `-t rust` writes `.rs` files:
+
+| File | Contents |
 |---|---|
-| `{isa}_intrinsics.{h,rs}` | one inline-assembly wrapper per instruction |
-| `{isa}_structs.{h,rs}` | a typed struct per [Operand](../../yaml/types.md), with constructors and field accessors matching the declared bit layout |
-| `{isa}_csrs.{h,rs}` | constants and accessors for your CSRs and their fields |
+| `{isa}_intrinsics` | One inline-assembly wrapper per instruction |
+| `{isa}_structs` | One struct per [Operand](../../yaml/types.md#operand), with a constructor |
+| `{isa}_csrs` | Constants for your CSRs and their fields |
 
-A generated struct, for a two-field `Point` operand:
+For an operand named `Point` with two fields, the C header contains:
 
 ```c
 typedef struct __attribute__((packed)) {
@@ -26,30 +30,21 @@ typedef struct __attribute__((packed)) {
 static inline Point_t Point(uint32_t x, uint32_t y) { ... }
 ```
 
-The same bit layout your decoder decodes and your behaviors access - software
-and hardware can't drift apart, because both come from the one manifest.
-
-Schema/instruction [`constraints:`](../../yaml/schemas.md#constraints) become
-runtime assertions in the wrappers, so invalid operand combinations fail at
-the call site rather than as silent wrong encodings.
-
-## Using them
-
-Compile with [your generated clang](../compiler/build-and-use.md) and include
-the headers - the inline-assembly mnemonics are yours, so only your toolchain
-assembles them:
+## Use them
 
 ```c
 #include "pico32_intrinsics.h"
 ```
 
-Register and immediate operands are both wired from the instruction's
-operands. Instructions that take an immediate are emitted as function-like
-macros (C) or `const`-generic functions (Rust), so the immediate reaches the
-assembler as a literal. Instructions the compiler can't otherwise reach from
-plain C - those with no automatic code-generation pattern - are flagged in
-their doc comment, since the wrapper is the only way to call them.
+Compile with [your generated clang](../compiler/build-and-use.md). Other assemblers don't know your
+mnemonics.
 
-## Current boundaries
+An immediate must be a constant that the compiler knows. In C, an instruction with an immediate is a
+macro. In Rust, it is a function with a `const` generic parameter.
 
-This project's boundaries are consolidated in one place - see [Limitations](../../limitations.md#c-and-rust-intrinsics).
+If a schema or an instruction has [`constraints:`](../../yaml/schemas.md#constraints), its wrapper
+checks them with an assertion.
+
+## Limitations
+
+See [the limits of the intrinsics](../../limitations.md#c-and-rust-intrinsics).

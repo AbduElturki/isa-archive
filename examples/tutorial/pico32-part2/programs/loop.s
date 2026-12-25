@@ -1,4 +1,4 @@
-# loop.s — the first pico32 loop: print the alphabet.
+# loop.s: the first pico32 loop: print the alphabet.
 # Demonstrates BNE with a backward branch target (a label).
 
 .text

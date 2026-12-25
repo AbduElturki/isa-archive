@@ -1,15 +1,15 @@
-# Building and using your clang
+# Build and use your clang
 
-This is the manual, understand-every-step version. The automated equivalent
-for the bundled pico32 example is `bash examples/tutorial/scripts/02_build_llvm.sh`
-(and `03_run_demo.sh` to compile and run programs).
-[Tutorial part 3](../../../examples/tutorial/pico32-part3/README.md) walks this for
-an ISA you built yourself.
+This guide builds LLVM with your generated backend, then compiles and runs a C program. For pico32,
+`examples/tutorial/scripts/02_build_llvm.sh` does the build for you, and `03_run_demo.sh` compiles
+and runs the demo.
 
-Prerequisites: `git`, `cmake`, `ninja`. The build is the big one-time cost:
-**~40–60 minutes and ~25 GB** for a Release build of LLVM+clang with just
-your target enabled. Rebuilds after ISA changes only recompile your backend -
-a few minutes.
+Before you start:
+
+- Install `git`, `cmake`, and `ninja`.
+- Allow 40 to 60 minutes and about 25 GB of disk for the first build. Later builds recompile only
+  your backend and take a few minutes.
+- Read [Linking](#linking) if you haven't fixed your encodings yet.
 
 ```mermaid
 flowchart TB
@@ -21,19 +21,20 @@ flowchart TB
     REL -->|"invent placements"| ASM["standalone assembler only<br/><i>no relocating linker</i>"]
 ```
 
-## 1. Generate - and read the report
+## 1. Generate the backend
 
 ```sh
 isa-archive generate --isa my-isa/isa.yaml -t llvm -o build/llvm-gen --strict
 cat build/llvm-gen/llvm/lib/Target/{ISA}/COMPILER_COVERAGE.md
 ```
 
-Don't start a 40-minute build on an INCOMPLETE backend - `--strict` makes
-that impossible. [How to read the report.](roles-and-coverage.md#reading-compiler_coveragemd)
+`--strict` fails if your ISA lacks something that its profile requires, so you find out before the
+long build. To understand the report, see
+[Read the coverage report](roles-and-coverage.md#read-the-coverage-report).
 
-## 2. Get LLVM and integrate
+## 2. Add it to LLVM
 
-The generated C++ targets **LLVM 18.1.8**:
+The generated C++ is written for LLVM 18.1.8:
 
 ```sh
 git clone --depth=1 --branch llvmorg-18.1.8 \
@@ -53,10 +54,10 @@ cmake -S llvm-src/llvm -B llvm-build -G Ninja \
 ninja -C llvm-build clang llc lld
 ```
 
-`{ISA}` is your ISA name uppercased (`PICO32`). Building `lld` too gives you
-a linker that needs no system toolchain.
+Replace `{ISA}` with the name of your ISA in capitals, such as `PICO32`. This build includes `lld`,
+so you don't need a separate linker.
 
-## 4. Compile
+## 4. Compile a program
 
 ```sh
 llvm-build/bin/clang --target=riscv32-unknown-elf -march=rv32i -mabi=ilp32 \
@@ -64,56 +65,43 @@ llvm-build/bin/clang --target=riscv32-unknown-elf -march=rv32i -mabi=ilp32 \
     -T link.ld start.c main.c -o prog.elf
 ```
 
-- `--target=` names the **triple your ISA registered under**
-  (`triple_arch:` in your [ISA manifest](../../yaml/isa.md#object-format-identity-triple_arch-elf_machine-)).
-  Since only your backend is built into this LLVM, that triple selects *your*
-  code generator.
-- `-nostdlib -ffreestanding` - bare metal: no libc, your linker script.
-- Inspect what your compiler did: `clang -S` for assembly in *your*
-  mnemonics, or `llvm-build/bin/llc -march={isa-triple}` on LLVM IR.
+- `--target` is the triple that you set in `triple_arch`, under
+  [Object format](../../yaml/isa.md#object-format). Yours is the only backend in this build, so that
+  triple selects it.
+- `-march` and `-mabi` satisfy clang's driver for the borrowed triple. They don't change which
+  instructions your backend emits.
+- `-nostdlib -ffreestanding` compiles without a C library.
 
-The program needs a tiny runtime: an entry point that calls `main` and exits
-through your machine's power switch, plus a linker script placing `.text` at
-your `ram_base`. The tutorial's
-[`examples/tutorial/pico32-part3/programs/`](../../../examples/tutorial/pico32-part3/programs/)
-has a complete, commented set (`start.c`, `link.ld`).
+The program needs an entry point that calls `main` and then powers off the machine, and a linker
+script that puts `.text` at your `ram_base`. Copy `start.c` and `link.ld` from
+[`pico32-part3/programs/`](../../../examples/tutorial/pico32-part3/programs/).
 
-## Linking: the ELF reality
+To see the assembly that the compiler writes, add `-S`.
 
-This is the one place where "everything from YAML" meets a hard external
-fact: **linkers only understand relocations they already know.** A
-relocation is the linker's instruction for patching an address into specific
-bits of an instruction - and stock LLD/GNU ld ship with fixed catalogs
-(R_RISCV_*, R_ARM_*, …).
-
-So you have two viable options:
-
-1. **Reuse an existing architecture's immediate-field placements** - then
-   register under its triple (`triple_arch: riscv32`, `elf_machine: 243`)
-   and its relocations patch your instructions correctly, because the bits
-   live where the linker expects. Everything else (mnemonics, opcode values,
-   register names, ABI, semantics) stays yours. This is the proven path: the
-   tutorial's pico32 links with stock LLD this way.
-2. **Invent your own placements** - generation works, the compiler works,
-   `clang -c` emits objects… and no existing linker can finally link them.
-   You keep: the simulator, and the
-   [standalone assembler](../assembler/README.md) (which assembles and
-   places programs without a relocating linker). Relocation names that don't
-   exist in the LLVM you build against will fail that LLVM build - the
-   boundary shows up early, not silently.
-
-Decide this before designing your encodings if compiled C is a goal.
-
-## 5. Run
+## 5. Run it
 
 ```sh
 qemu-system-{isa} -M {isa}-virt -display none -serial stdio -monitor none \
     -bios none -kernel prog.elf
 ```
 
-The same machine your [QEMU guide](../qemu/build-and-run.md) built - the
-full loop: your YAML compiled your C and your YAML executes it.
+If you don't have `qemu-system-{isa}` yet, follow
+[Build and run your simulator](../qemu/build-and-run.md).
 
-## Current boundaries
+## Linking
 
-This project's boundaries are consolidated in one place - see [Limitations](../../limitations.md#llvm-compiler).
+A compiler leaves gaps in its output where addresses go. A relocation tells the linker which bits of
+an instruction to fill. Linkers such as LLD and GNU ld support a fixed list of relocations for each
+architecture, so your encodings decide whether you can link compiled C.
+
+- **If you reuse an existing architecture's immediate positions**, set `triple_arch` and
+  `elf_machine` to match it. Its linker then patches your instructions correctly. Your mnemonics,
+  opcodes, register names, and ABI can all be different. pico32 does this with RISC-V.
+- **If you invent your own positions**, `clang -c` still writes object files, but no existing linker
+  can join them. You can use the simulator and the
+  [standalone assembler](../assembler/README.md), which places a program without a linker. If you
+  name a relocation that LLVM doesn't have, the LLVM build fails.
+
+## Limitations
+
+See [the limits of the LLVM backend](../../limitations.md#llvm-compiler).

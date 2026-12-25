@@ -1,65 +1,13 @@
-# QEMU: the generated simulator
+# The QEMU simulator
 
-`-t qemu` turns your YAML into a complete QEMU system-emulation target - a
-`qemu-system-{isa}` binary that boots your machine and runs your programs.
-This page explains what's generated and how the model works;
-[build-and-run.md](build-and-run.md) walks the actual build.
+`-t qemu` generates a QEMU system emulator for your ISA. After you build it, `qemu-system-{isa}`
+boots your machine and runs your programs. To build one, follow
+[Build and run your simulator](build-and-run.md).
 
-## Files generated
+## How instructions run
 
-The output mirrors the QEMU source tree, so integration is a copy plus one script. The files group
-by sub-target (`-t qemu` emits all of them; the slices below emit one group each).
-
-**ISA semantics** (`-t qemu-isa`; in `target/{isa}/` under the full tree):
-
-| File | Purpose |
-|---|---|
-| `{isa}.decode` | decodetree patterns, one per instruction (≤64-bit ISAs) |
-| `decode-{isa}.c.inc` | hand-written byte-array decoder (emitted *instead* of `{isa}.decode` for >64-bit instruction words) |
-| `{isa}_helpers.c` | one C helper per instruction, lowered from `behavior:` (the `mem*`/`sext`/float runtime) |
-| `{isa}_helper.h` | declarations of those TCG helpers |
-| `{isa}_trans.c.inc` | per-instruction translation - inline TCG fast path or helper call |
-| `{isa}_translate.c` | the fetch → decode → translate loop |
-| `{isa}_arch.h` | CPU state: `pc` + your register files + CSRs |
-| `{isa}_cpu.c` | CPU model: reset, interrupt vectoring, QOM registration |
-| `{isa}_operands.h` | operand structs (only when the ISA declares Operands) |
-
-A `.clang-format` (QEMU house style) is also written at the **output root**.
-
-**CPU / QOM glue** (`-t qemu` `isa` component, in `target/{isa}/`):
-
-| File | Purpose |
-|---|---|
-| `cpu.h` · `cpu-qom.h` · `cpu-param.h` | CPU class, QOM type macros, CPU parameters (word size, page bits) |
-| `helper.h` | helper registration for decodetree |
-| `meson.build` · `Kconfig` | build wiring for the target |
-
-**Machine** (`-t qemu-machine`, in `hw/{isa}/` + `configs/`):
-
-| File | Purpose |
-|---|---|
-| `hw/{isa}/virt.c` | the "virt" board: RAM, reset vector, your declared devices (UART, test/exit, `irq_test`) |
-| `hw/{isa}/meson.build` · `hw/{isa}/Kconfig` | build wiring for the machine |
-| `configs/targets/{isa}-softmmu.mak` | target build config |
-| `configs/devices/{isa}-softmmu/default.mak` | enabled-devices config |
-
-**Integration** (`-t qemu-build`, at the output root):
-
-| File | Purpose |
-|---|---|
-| `patch_qemu.sh` | one-shot script that copies the files into a QEMU checkout and wires them up |
-| `INTEGRATE.md` | step-by-step manual integration instructions |
-
-## How execution works
-
-QEMU translates guest instructions to host code (TCG). For each of your
-instructions the generator picks one of two paths automatically:
-
-1. **Fast path** - simple ALU ops on full-width registers become direct JIT
-   operations, no function call.
-2. **Helper** - everything else calls a generated C function containing your
-   `behavior:` translated to C. Memory accesses go through QEMU's normal
-   load/store machinery, so the MMU, watchpoints, and `gdb` all work.
+QEMU translates your instructions into host code as it runs. The generator chooses one of two methods
+for each instruction:
 
 ```mermaid
 flowchart TD
@@ -68,60 +16,91 @@ flowchart TD
     Q -->|"no"| H["generated C helper<br/><i>behavior translated to C</i>"]
 ```
 
-Branches track fall-through automatically; writes to a `zero_register` index
-are discarded; schema/instruction `constraints:` become decode-time checks
-that reject the instruction as illegal (logged with your message).
+- A simple ALU operation on registers as wide as `xlen` becomes host code with no function call.
+- Every other instruction calls a generated C function that contains your behavior. Memory access goes
+  through QEMU's own functions, so `gdb` and watchpoints work.
+
+Writes to the `zero_register` have no effect. An instruction that breaks one of its
+[`constraints:`](../../yaml/schemas.md#constraints) is treated as illegal, and QEMU logs your message.
 
 ## How register files are stored
 
-Each register file is modeled according to its width relative to `xlen`:
-
-| File width | Storage | Behavior arithmetic |
+| Width of the file | Storage | Arithmetic in behaviors |
 |---|---|---|
-| = xlen | machine words, JIT fast path eligible | full speed |
-| other ≤ 64 | next C type up, writes masked to the declared width | supported (helper) |
-| exactly 128 | native 128-bit integers | supported (helper) |
-| other > 64 | byte arrays (state only) | **rejected loudly** |
+| Same as `xlen` | Machine words | Yes, with the fast method |
+| Any other width up to 64 bits | The next larger C type. Writes are masked to the declared width. | Yes |
+| Exactly 128 bits | 128-bit integers | Yes |
+| Any other width above 64 bits | Byte arrays | No. Generation fails with an error. |
 
-```mermaid
-flowchart TD
-    W{"file width vs xlen"} -->|"= xlen"| A["machine word<br/><i>JIT fast path</i>"]
-    W -->|"other ≤ 64"| B["next C type up<br/><i>writes masked</i>"]
-    W -->|"= 128"| C["native 128-bit"]
-    W -->|"other &gt; 64"| D["byte array - state only<br/><i>arithmetic rejected</i>"]
-```
+[Vector and tile files](../../yaml/registers.md#shape) are stored as arrays of elements, and
+behaviors work on the elements.
 
-So a 1-bit predicate file, a 16-bit register file on a 32-bit ISA, and a
-128-bit vector file all simulate correctly - `examples/npu-probe` exercises
-all three.
+## Data widths
 
-## Data widths: xlen 8 through 128
+QEMU has 32-bit and 64-bit machine words. Your `xlen` maps onto one of them:
 
-QEMU itself only has 32- and 64-bit machine words, so the generator maps your
-`xlen` onto one:
+| `xlen` | How it runs |
+|---|---|
+| 8, 16 | On a 32-bit word. The program counter, branch targets, and addresses are masked, and your `machine:` layout must fit in `2^xlen` bytes. |
+| 32, 64 | Directly |
+| 128 | Registers and arithmetic use 128 bits. The program counter and addresses use 64. |
 
-- **8/16** - emulated over a 32-bit word (the same technique QEMU's AVR
-  target uses): the PC, branch targets, and memory addresses are masked to
-  your width; your `machine:` layout must fit in `2^xlen` bytes.
-- **32/64** - direct.
-- **128** - registers and arithmetic are true 128-bit; the PC and addresses
-  are 64-bit (QEMU has no 128-bit addresses - same shape as real 128-bit
-  designs, where data is wider than the address space).
+With `byte_order: big`, the whole target is big-endian. Register files typed `f32` or `f64` use the
+host's floating-point arithmetic.
 
-## Endianness, floating point, exceptions
+## Traps and interrupts
 
-- `byte_order: big` makes the whole target big-endian (config flag +
-  byte-swapped loads/stores/fetch).
-- Float register files (`type: f32`/`f64`) compute with real host float
-  arithmetic.
-- Software traps are modeled when the ISA declares a [`trap:` block](../../yaml/isa.md):
-  `trap()` / `trap_return()` behaviors save the PC, set the cause, and jump through
-  the trap vector (see [the behavior DSL](../../yaml/behavior.md#csrs-and-traps)). There
-  is no *hardware* interrupt delivery yet - an unhandled guest exception (e.g. an
-  illegal instruction not routed through `trap()`) halts the CPU and, with
-  `-d guest_errors`, logs `unhandled exception N at pc=0x… - CPU halted`. A pending
-  power-off still completes.
+What happens on an exception depends on whether your ISA has a [`trap:` block](../../yaml/isa.md#trap):
 
-## Current boundaries
+- **With a `trap:` block**, `trap()` in a behavior, CPU exceptions, and hardware interrupts all save
+  the program counter, set the cause, and jump to the trap vector. An
+  [`irq_test`](../../yaml/isa.md#machine) device lets a program raise an interrupt.
+- **Without one**, an exception such as an illegal instruction halts the CPU. If you run QEMU with
+  `-d guest_errors`, it logs `unhandled exception` with the program counter.
 
-This project's boundaries are consolidated in one place - see [Limitations](../../limitations.md#qemu-emulator).
+## Generated files
+
+The output follows the layout of the QEMU source tree.
+
+Instruction semantics, in `target/{isa}/`. `-t qemu-isa` writes them to one flat directory:
+
+| File | Contents |
+|---|---|
+| `{isa}.decode` | Decoder patterns, for instructions up to 64 bits |
+| `decode-{isa}.c.inc` | A decoder in C, which replaces `{isa}.decode` for wider instructions |
+| `{isa}_helpers.c`, `{isa}_helper.h` | The C functions that run your behaviors |
+| `{isa}_trans.c.inc` | The translation of each instruction |
+| `{isa}_translate.c` | The loop that fetches, decodes, and translates |
+| `{isa}_arch.h` | The CPU state: program counter, registers, and CSRs |
+| `{isa}_cpu.c` | Reset, exceptions, and registration with QEMU |
+| `{isa}_operands.h` | Operand structs, if the ISA has any |
+
+CPU definitions and build rules, in `target/{isa}/`. Only `-t qemu` writes these:
+
+| File | Contents |
+|---|---|
+| `cpu.h`, `cpu-qom.h`, `cpu-param.h` | The CPU class and its parameters |
+| `helper.h` | Registration of the helper functions |
+| `meson.build`, `Kconfig` | Build rules |
+
+The machine, from `-t qemu-machine`:
+
+| File | Contents |
+|---|---|
+| `hw/{isa}/virt.c` | A board with your RAM, reset vector, and devices |
+| `hw/{isa}/meson.build`, `hw/{isa}/Kconfig` | Build rules |
+| `configs/targets/{isa}-softmmu.mak` | The target configuration |
+| `configs/devices/{isa}-softmmu/default.mak` | The device configuration |
+
+Integration, from `-t qemu-build`:
+
+| File | Contents |
+|---|---|
+| `patch_qemu.sh` | A script that copies the files into a QEMU checkout and registers them |
+| `INTEGRATE.md` | The same steps, to do by hand |
+
+A `.clang-format` file with QEMU's style goes in the output directory.
+
+## Limitations
+
+See [the limits of the QEMU target](../../limitations.md#qemu-emulator).

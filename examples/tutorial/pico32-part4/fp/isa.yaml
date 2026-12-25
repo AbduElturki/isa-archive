@@ -3,12 +3,12 @@ kind: ISA
 metadata:
   name: pico32f
   description: >
-    pico32 + single-precision floating point — a second register class and a
+    pico32 + single-precision floating point: a second register class and a
     hard-float ABI, layered with extends:. Because an extension that declares
     *any* register file must restate the inherited ones (the loader only
     inherits register files when the child declares none), the gpr file is
-    repeated verbatim and fpr is added alongside it. Everything else —
-    schemas, instructions, constants, triple, machine — is inherited.
+    repeated verbatim and fpr is added alongside it. Everything else (
+    schemas, instructions, constants, triple, machine) is inherited.
 spec:
   version: "0.4"
   extends: "../isa.yaml"

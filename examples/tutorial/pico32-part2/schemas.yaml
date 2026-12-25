@@ -2,13 +2,13 @@
 #
 # New since part 1: ITypeLoad (loads), BType (branches, with a split 13-bit
 # offset), and JType (jumps, with a split 21-bit offset). Field placements
-# still follow the RISC-V convention — see the tutorial for why.
+# still follow the RISC-V convention. See the tutorial for why.
 
 apiVersion: isa-archive/v1
 kind: Schema
 metadata:
   name: RType
-  description: Register-register — rd ← rs1 op rs2
+  description: "Register-register: rd ← rs1 op rs2"
 spec:
   length: 32
   fields:
@@ -24,7 +24,7 @@ apiVersion: isa-archive/v1
 kind: Schema
 metadata:
   name: ITypeALU
-  description: Register-immediate — rd ← rs1 op sext(imm12)
+  description: "Register-immediate: rd ← rs1 op sext(imm12)"
 spec:
   length: 32
   fields:
@@ -39,7 +39,7 @@ apiVersion: isa-archive/v1
 kind: Schema
 metadata:
   name: ITypeLoad
-  description: Load — rd ← mem[rs1 + sext(imm12)]
+  description: "Load: rd ← mem[rs1 + sext(imm12)]"
 spec:
   length: 32
   fields:
@@ -54,7 +54,7 @@ apiVersion: isa-archive/v1
 kind: Schema
 metadata:
   name: UType
-  description: Upper immediate — 20 bits destined for the top of a register
+  description: "Upper immediate: 20 bits destined for the top of a register"
 spec:
   length: 32
   fields:
@@ -67,7 +67,7 @@ apiVersion: isa-archive/v1
 kind: Schema
 metadata:
   name: SType
-  description: Store — the 12-bit offset is split across two fields
+  description: "Store: the 12-bit offset is split across two fields"
 spec:
   length: 32
   fields:
@@ -84,7 +84,7 @@ kind: Schema
 metadata:
   name: BType
   description: >
-    Conditional branch — a 13-bit signed, 2-byte-aligned offset whose bits
+    Conditional branch: a 13-bit signed, 2-byte-aligned offset whose bits
     are scattered across four fields (bit 0 is always zero and not stored).
 spec:
   length: 32
@@ -103,7 +103,7 @@ apiVersion: isa-archive/v1
 kind: Schema
 metadata:
   name: JType
-  description: Jump-and-link — a 21-bit signed, 2-byte-aligned offset
+  description: "Jump-and-link: a 21-bit signed, 2-byte-aligned offset"
 spec:
   length: 32
   fields:
@@ -119,7 +119,7 @@ apiVersion: isa-archive/v1
 kind: Schema
 metadata:
   name: ITypeJalr
-  description: Indirect jump-and-link — pc ← rs1 + sext(imm12)
+  description: "Indirect jump-and-link: pc ← rs1 + sext(imm12)"
 spec:
   length: 32
   fields:

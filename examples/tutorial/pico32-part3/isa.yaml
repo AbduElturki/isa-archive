@@ -3,7 +3,7 @@ kind: ISA
 metadata:
   name: pico32
   description: >
-    Tutorial ISA, part 3 — the same 13 instructions as part 2, now with
+    Tutorial ISA, part 3: the same 13 instructions as part 2, now with
     everything a C compiler needs: ABI register names, compiler roles,
     a target profile, and an object-format identity.
 spec:
@@ -17,7 +17,7 @@ spec:
 
   # ── Object-format identity ──────────────────────────────────────────
   # pico32 reuses RISC-V field placements, so it can register under the
-  # riscv32 triple and reuse its relocations — this is what lets a stock
+  # riscv32 triple and reuse its relocations. This is what lets a stock
   # linker link pico32 objects. See the tutorial for the full story.
   triple_arch: riscv32
   elf_machine: 243            # EM_RISCV
@@ -35,7 +35,7 @@ spec:
         count: 32
         zero_register: 0
         canonical_prefix: r
-        aliases:              # ABI names — the compiler builds on these
+        aliases:              # ABI names: the compiler builds on these
           zero: 0             # hardwired zero
           ra:   1             # return address
           sp:   2             # stack pointer

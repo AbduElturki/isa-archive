@@ -1,13 +1,11 @@
-# Part 1 - Hello, pico32
+# Part 1: Hello, pico32
 
-Four instructions, a UART, a power switch, one real simulator. By the end,
-a program you wrote, in an instruction set you invented, prints a character
-and exits - under QEMU.
+In this part, you describe a CPU with four instructions, build a simulator for it, and run a program
+that prints a character.
 
-The finished files are in this directory; build your own alongside them and
-`diff` when stuck.
+This directory has the finished files. If something doesn't work, compare yours with them.
 
-## Scaffold
+## Create the project
 
 ```sh
 $ isa-archive init pico32 --xlen 32 --output-dir .
@@ -18,14 +16,12 @@ Created pico32/ with 3 files.
   instructions.yaml - ADD instruction
 ```
 
-Open the three files. `isa.yaml` declares the architecture's identity and
-state; `layouts.yaml` has one bit layout; `instructions.yaml` one
-instruction. Every manifest shares the same envelope -
-`apiVersion` / `kind` / `metadata` / `spec` - and that's the whole format.
+Open the three files. `isa.yaml` describes the CPU, `layouts.yaml` has one bit layout, and
+`instructions.yaml` has one instruction. Every manifest has the same four keys: `apiVersion`, `kind`,
+`metadata`, and `spec`.
 
-Two edits to `isa.yaml` before we grow it. First, name the registers our way
-(`r0…r31` instead of the scaffold's `x`-prefix), keeping `r0` hardwired to
-zero - and drop the scaffold's ABI aliases; we'll earn those in part 3:
+In `isa.yaml`, change `version` to `"0.1"`. Then name the registers `r0` to `r31`, and remove the
+aliases. You'll add aliases back in part 3:
 
 ```yaml
   state:
@@ -37,10 +33,9 @@ zero - and drop the scaffold's ABI aliases; we'll earn those in part 3:
         canonical_prefix: r   # registers are named r0..r31
 ```
 
-## The machine
+## Describe the machine
 
-A CPU is no fun without somewhere to live. Add a `machine:` block to
-`spec:` - this becomes a QEMU board:
+A CPU needs memory and a way to print. Add a `machine:` block to `spec:`:
 
 ```yaml
   machine:
@@ -53,17 +48,18 @@ A CPU is no fun without somewhere to live. Add a `machine:` block to
         - { name: poweroff, type: sifive_test, base: 0x00100000 }
 ```
 
-Two memory-mapped devices: an `ns16550` UART - store a byte to
-`0x10000000` and it appears on your terminal - and a `sifive_test` power
-switch - store `0x5555` to `0x00100000` and QEMU exits with status 0.
+This block becomes a QEMU board with two devices:
 
-## Three more instructions
+- `uart` prints. Store a byte at `0x10000000`, and it appears in your terminal.
+- `poweroff` exits. Store `0x5555` at `0x00100000`, and QEMU stops with status 0.
 
-`ADD` can't print anything. To write a byte to the UART we need to **build an
-address** (it's `0x10000000` - too big for any immediate field), **make a
-byte**, and **store it**. That's `LUI`, `ADDI`, and `SW`.
+## Add three instructions
 
-Add the layouts to `layouts.yaml` (the scaffold's RType stays as is):
+To print a character, the program must build the UART's address, put the character in a register, and
+store it. The address `0x10000000` is too large for an immediate field, so you need three
+instructions: `LUI`, `ADDI`, and `SW`.
+
+First, add their layouts to `layouts.yaml`. Keep the `RType` that is already there:
 
 ```yaml
 ---
@@ -71,7 +67,7 @@ apiVersion: isa-archive/v1
 kind: Schema
 metadata:
   name: ITypeALU
-  description: Register-immediate - rd ← rs1 op sext(imm12)
+  description: "Register-immediate: rd ← rs1 op sext(imm12)"
 spec:
   length: 32
   fields:
@@ -86,7 +82,7 @@ apiVersion: isa-archive/v1
 kind: Schema
 metadata:
   name: UType
-  description: Upper immediate - 20 bits destined for the top of a register
+  description: "Upper immediate: 20 bits destined for the top of a register"
 spec:
   length: 32
   fields:
@@ -99,7 +95,7 @@ apiVersion: isa-archive/v1
 kind: Schema
 metadata:
   name: SType
-  description: Store - the 12-bit offset is split across two fields
+  description: "Store: the 12-bit offset is split across two fields"
 spec:
   length: 32
   fields:
@@ -111,18 +107,15 @@ spec:
     - { name: imm_11_5, start: 25, width: 7, role: immediate }
 ```
 
-Each field names its bits (`start` = least-significant bit) and its **role**:
-`opcode` and `constant` get fixed per instruction, `register` fields index a
-register file, `immediate` fields carry values. Field *names* are how
-behaviors will refer to them.
+Each field has a position and a role. `start` is its lowest bit. An `opcode` or `constant` field has a
+fixed value for each instruction, a `register` field selects a register, and an `immediate` field
+holds a number.
 
-SType smuggles in one powerful idea: the store offset is **split** - bits 4:0
-live at position 7, bits 11:5 at position 25 (so the register fields can stay
-in the same place across all layouts). Name the pieces `imm_<hi>_<lo>` and
-the tool reassembles them everywhere - decoder, assembler, compiler. More in
-[the schema reference](../../../docs/yaml/schemas.md#split-immediates).
+In `SType`, the store offset is split in two so that the register fields stay in the same place in
+every layout. The names `imm_4_0` and `imm_11_5` say which bits each piece holds. See
+[split immediates](../../../docs/yaml/schemas.md#split-immediates).
 
-Now the instructions, in `instructions.yaml`:
+Next, add the instructions to `instructions.yaml`:
 
 ```yaml
 ---
@@ -143,7 +136,7 @@ apiVersion: isa-archive/v1
 kind: Instruction
 metadata:
   name: LUI
-  description: Load upper immediate - set the top 20 bits of a register
+  description: "Load upper immediate: set the top 20 bits of a register"
 spec:
   schema: UType
   opcode: 0x37
@@ -164,18 +157,16 @@ spec:
   description: "mem[rs1 + sext(offset)] ← rs2"
 ```
 
-Read the behaviors aloud:
+A behavior uses the names of the fields:
 
-- `rd = rs1 + imm` - field names are variables; `imm` was declared `signed`,
-  so it sign-extends.
-- `rd = zext(imm) << 12` - zero-extend the 20-bit immediate, shift it into
-  the top: `LUI r1, 0x10000` puts `0x10000000` in `r1`. There's our UART base.
-- `mem32[rs1 + {imm_11_5, imm_4_0}] = rs2` - `{a, b}` is bit concatenation,
-  reassembling the split offset; `mem32[...]` on the left of `=` is a store.
+- `rd = rs1 + imm` adds the immediate. The schema types it `signed`, so it is sign-extended.
+- `rd = zext(imm) << 12` puts the immediate in the top 20 bits. `lui r1, 0x10000` sets `r1` to
+  `0x10000000`, the address of the UART.
+- `mem32[rs1 + {imm_11_5, imm_4_0}] = rs2` joins the two pieces of the offset and stores a word.
 
-The full language: [the behavior DSL](../../../docs/yaml/behavior.md).
+The [behavior language reference](../../../docs/yaml/behavior.md) has the rest.
 
-## Validate
+## Validate it
 
 ```sh
 $ isa-archive parse pico32/isa.yaml
@@ -183,21 +174,20 @@ Validated pico32/isa.yaml
   [pico32]  pico32 v0.1  xlen=32  4 schemas  4 instructions  0 operands  0 CSRs
 ```
 
-Worth thirty seconds: break it on purpose. Misspell a key (`widht: 5`),
-overlap two fields, give two instructions the same opcode - every mistake is
-a named, located error. The validator is the safety net the rest of the
-tutorial leans on.
+Now break something and run it again. Misspell a key, such as `widht: 5`, or give two instructions the
+same opcode. The error names what you broke. Undo the change before you continue.
 
-## Build the simulator (one time, ~10-20 min)
+## Build the simulator
+
+Generate the QEMU source:
 
 ```sh
 $ isa-archive generate --isa pico32/isa.yaml -t qemu -o build/qemu-gen
-Generated complete QEMU target in build/qemu-gen
+Generated QEMU target (build/qemu-gen)
 ```
 
-Twenty files, mirroring QEMU's own source layout: a decoder spec, one C
-helper per instruction (your behaviors, translated), the CPU model, and a
-`virt.c` board built from your `machine:` block. Now feed them to QEMU:
+The output includes a decoder, a C function for each instruction, and a board. Add it to QEMU and
+build. This takes 10 to 20 minutes the first time:
 
 ```sh
 git clone --depth=1 --branch v9.2.0 https://github.com/qemu/qemu.git qemu-src
@@ -210,21 +200,22 @@ ninja -j$(nproc)
 cd ..
 ```
 
-(That's exactly what [`../scripts/01_build_qemu.sh`](../scripts/01_build_qemu.sh)
-automates.) Coffee. When ninja finishes:
+On macOS, replace `$(nproc)` with `$(sysctl -n hw.ncpu)`. You can also run
+[`../scripts/01_build_qemu.sh`](../scripts/01_build_qemu.sh), which does the same for the finished
+pico32.
+
+When the build finishes, check it:
 
 ```sh
 $ qemu-build/qemu-system-pico32 --version
 QEMU emulator version 9.2.0
 ```
 
-There is now a QEMU in the world that emulates an architecture that didn't
-exist an hour ago.
+You now have a QEMU that emulates your CPU.
 
-## Run it
+## Run a program
 
-The program: write `'H'` and a newline to the UART, then hit the power
-switch. Save as `hello.s`:
+This program prints `H` and a newline, then powers off. Save it as `hello.s`:
 
 ```asm
 .text
@@ -240,10 +231,10 @@ switch. Save as `hello.s`:
     sw    r3, r4, 0         # power off
 ```
 
-Note the `0x5555` construction: LUI gives the top, ADDI adds the bottom -
-the exact idiom the C compiler will use for every large constant in part 3.
+`LUI` sets the top bits of `0x5555`, and `ADDI` adds the rest. In part 3, the C compiler builds large
+constants the same way.
 
-Assemble with the [generated assembler](../../../docs/targets/assembler/README.md) and run:
+Generate the [assembler](../../../docs/targets/assembler/README.md), assemble the program, and run it:
 
 ```sh
 $ isa-archive generate --isa pico32/isa.yaml -t asm -o build/asm
@@ -257,18 +248,12 @@ $ echo $?
 0
 ```
 
-`H`, exit code 0. Your ISA, your program, a real simulator.
+The program printed `H` and exited with status 0.
 
-## Current boundaries (of this 4-instruction CPU)
+## What this CPU can't do yet
 
-- **No branches** -> no loops, no decisions. Part 2 fixes that.
-- **The program "ends" by power-off.** After the final `sw`, the CPU would
-  run into empty memory and hit an illegal instruction - the model halts the
-  CPU cleanly (visible with `-d guest_errors`) while the power-off completes.
-  Once part 2 adds jumps, well-mannered programs spin (`jal r0, 0`) instead
-  of falling off the edge.
-- **Every ISA change needs a QEMU rebuild** - but from now on it's
-  incremental: regenerate, re-patch, `ninja` - about ten seconds. Part 2
-  relies on that loop.
+- It has no branches, so a program can't loop or make decisions.
+- A program must power off. If it runs past its last instruction, it reaches an illegal instruction
+  and the CPU halts.
 
-[**Part 2: a real instruction set ->**](../pico32-part2/README.md)
+Next: [Part 2, Branches, loads, and jumps](../pico32-part2/README.md)

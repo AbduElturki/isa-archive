@@ -1,12 +1,12 @@
-# Building and running your simulator
+# Build and run your simulator
 
-This is the manual, understand-every-step version. The automated equivalent
-for the bundled pico32 example is `bash examples/tutorial/scripts/01_build_qemu.sh` -
-same steps, scripted. [Tutorial part 1](../../../examples/tutorial/pico32-part1/README.md)
-walks this for an ISA you build yourself.
+This guide builds QEMU with your generated CPU and runs a program on it. For pico32,
+`examples/tutorial/scripts/01_build_qemu.sh` runs the build steps for you.
 
-Prerequisites: `git`, `meson`, `ninja` (macOS: `brew install meson ninja`).
-First build ~15 minutes and ~2 GB; rebuilds after ISA changes are seconds.
+Before you start:
+
+- Install `git`, `meson`, and `ninja`. On macOS, run `brew install meson ninja`.
+- Allow about 15 minutes and 2 GB of disk for the first build. Later builds take seconds.
 
 ```mermaid
 flowchart LR
@@ -16,27 +16,25 @@ flowchart LR
     RUN -.->|"iterate"| E
 ```
 
-## 1. Generate
+## 1. Generate the target
 
 ```sh
 isa-archive generate --isa my-isa/isa.yaml -t qemu -o build/qemu-gen
 ```
 
-Read the generated `INTEGRATE.md` - it lists exactly what the next step will
-do to the QEMU tree.
+`INTEGRATE.md` in the output lists the changes that the next step makes to the QEMU source.
 
-## 2. Get QEMU and integrate
+## 2. Add it to QEMU
 
-The generated code targets **QEMU v9.2.0**:
+The generated code is written for QEMU 9.2.0:
 
 ```sh
 git clone --depth=1 --branch v9.2.0 https://github.com/qemu/qemu.git qemu-src
 bash build/qemu-gen/patch_qemu.sh qemu-src
 ```
 
-`patch_qemu.sh` copies `target/{isa}/`, `hw/{isa}/`, and `configs/` into the
-tree and applies the few one-line registrations QEMU needs (it's idempotent -
-rerun it after every regeneration).
+`patch_qemu.sh` copies `target/{isa}/`, `hw/{isa}/`, and `configs/` into the source tree and adds the
+lines that register them. You can run it again after each change to your ISA.
 
 ## 3. Configure and build
 
@@ -48,9 +46,27 @@ mkdir qemu-build && cd qemu-build
 ninja -j$(nproc)
 ```
 
-You now have `qemu-build/qemu-system-{isa}`.
+On macOS, replace `$(nproc)` with `$(sysctl -n hw.ncpu)`. The result is
+`qemu-build/qemu-system-{isa}`.
 
-**The rebuild loop** after changing your YAML:
+## 4. Run a program
+
+```sh
+qemu-system-pico32 -M pico32-virt -display none -serial stdio -monitor none \
+    -bios none -kernel hello.elf
+```
+
+- `-M {isa}-virt` selects the machine from your [`machine:` block](../../yaml/isa.md#machine).
+- `-serial stdio` prints what the program writes to the UART.
+- `-kernel` takes an ELF file. Make one with the [assembler](../assembler/README.md) and `--elf`, or
+  with [your generated clang](../compiler/build-and-use.md).
+
+To exit QEMU, the program writes to the `sifive_test` device: `0x5555` for status 0, or `0x3333` for
+a failure. Make this write the last thing that the program does, or follow it with an infinite loop.
+[Part 1 of the tutorial](../../../examples/tutorial/pico32-part1/README.md#run-a-program) has an
+example.
+
+## Rebuild after a change
 
 ```sh
 isa-archive generate --isa my-isa/isa.yaml -t qemu -o build/qemu-gen
@@ -58,52 +74,28 @@ bash build/qemu-gen/patch_qemu.sh qemu-src
 ninja -C qemu-build          # incremental - seconds
 ```
 
-## 4. Run a program
+## Debug your ISA
 
-The machine comes from your ISA's [`machine:` block](../../yaml/isa.md#machine--the-qemu-machine):
-RAM at `ram_base`, execution starting at the reset vector, plus your devices.
-It loads ELF files via `-kernel`:
-
-```sh
-qemu-system-pico32 -M pico32-virt -display none -serial stdio -monitor none \
-    -bios none -kernel hello.elf
-```
-
-- `-M {isa}-virt` - your generated machine.
-- `-serial stdio` - the `ns16550` UART becomes your terminal: every byte the
-  program stores to the UART base address appears here.
-- `-kernel` - an ELF (from the [generated assembler](../assembler/README.md)
-  with `--elf`, or from [your generated clang](../compiler/build-and-use.md)).
-
-**Exiting**: with a `sifive_test` device declared, the program writes `0x5555`
-to its base address and QEMU exits with status 0 (`0x3333` → failure). Make
-that write the program's *last action* (or spin afterwards) - see the
-[tutorial](../../../examples/tutorial/pico32-part1/README.md#run-it) for the idiom.
-
-## Debugging your ISA
-
-| Tool | What it shows |
+| Option | Use it to |
 |---|---|
-| `-d in_asm` | each guest instruction as it's translated - *is my encoding decoded as the instruction I meant?* |
-| `-d in_asm,op` | plus the JIT ops it became - *is the behavior what I wrote?* |
-| `-d guest_errors` | constraint rejections, illegal instructions, unhandled exceptions with PC |
-| `-s -S` | gdb stub: connect `gdb` / `lldb` to port 1234, single-step your CPU |
-
-A program that prints nothing and exits oddly usually fetched zeros after
-running off its own end - check that it ends with the power-off write or an
-infinite loop, and run with `-d guest_errors`.
+| `-d in_asm` | See each instruction as it is decoded, and check that it is the one you meant |
+| `-d in_asm,op` | See the operations that each instruction became, and check its behavior |
+| `-d guest_errors` | See illegal instructions, broken constraints, and unhandled exceptions |
+| `-s -S` | Wait for `gdb` or `lldb` on port 1234, then step through the program |
 
 ## Troubleshooting
 
-- **`configure` can't find the target** - `patch_qemu.sh` wasn't run against
-  this source tree, or you typo'd `--target-list` (it's `{isa}-softmmu`,
-  lowercase ISA name).
-- **Build errors in `target/{isa}/`** - regenerate and re-patch; a stale
-  generated tree mixed with a new one is the usual cause. The patch script is
-  safe to rerun.
-- **No UART output** - confirm `-serial stdio`, and that the program writes
-  to the UART base address from your `machine:` block (a common slip:
-  building the address with the wrong upper immediate).
-- **QEMU version mismatch** - the generated code is validated against
-  v9.2.0; other versions may need small API adjustments in the generated
-  files.
+- **`configure` can't find the target.** Check that you ran `patch_qemu.sh` on this source tree. The
+  value of `--target-list` is `{isa}-softmmu`, with the ISA name in lowercase.
+- **The build fails in `target/{isa}/`.** Old and new generated files may be mixed. Generate again,
+  then run `patch_qemu.sh` again.
+- **The program prints nothing.** Check that you passed `-serial stdio`. Then check the UART address
+  that the program builds against your `machine:` block.
+- **The program prints nothing and stops.** It may have run past its last instruction. End it with a
+  power-off or an infinite loop, and run QEMU with `-d guest_errors`.
+- **You use another QEMU version.** You may need to adjust the generated files, because QEMU's
+  internal functions change between versions.
+
+## Limitations
+
+See [the limits of the QEMU target](../../limitations.md#qemu-emulator).

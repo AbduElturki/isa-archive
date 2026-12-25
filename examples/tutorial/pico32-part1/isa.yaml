@@ -3,7 +3,7 @@ kind: ISA
 metadata:
   name: pico32
   description: >
-    Tutorial ISA, part 1 — the smallest pico32 that can print a character:
+    Tutorial ISA, part 1: the smallest pico32 that can print a character:
     four instructions, one register file, a UART, and a power switch.
 spec:
   version: "0.1"

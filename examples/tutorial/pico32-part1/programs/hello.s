@@ -1,9 +1,9 @@
-# hello.s — the first pico32 program.
+# hello.s: the first pico32 program.
 # Prints "H\n" on the UART, then powers the machine off.
 #
 # Device map (from isa.yaml's machine: block):
-#   0x10000000  ns16550 UART   — writing a byte to offset 0 transmits it
-#   0x00100000  sifive_test    — writing 0x5555 exits QEMU with status 0
+#   0x10000000  ns16550 UART: writing a byte to offset 0 transmits it
+#   0x00100000  sifive_test: writing 0x5555 exits QEMU with status 0
 
 .text
     lui   r1, 0x10000       # r1 = 0x10000000 (UART base)

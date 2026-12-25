@@ -1,33 +1,22 @@
-# C++ ISA-description headers (`-t cpp-isa`)
+# C++ ISA headers
 
 ```sh
 isa-archive generate --isa my-isa/isa.yaml -t cpp-isa -o build/model
 isa-archive generate --isa my-isa/isa.yaml -t cpp-isa -o build/model --clang-format
 ```
 
-Standalone, header-only **C++17** that *describes* your ISA - the enums, decode logic, and
-per-instruction metadata - so you can drop one shared definition into your own C++ code. It is
-**opt-in** (not part of `-t all`).
+This target generates header-only C++17 that describes your ISA: a decoder, an encoder, and a table
+of facts about each instruction. Use it to give an existing C++ simulator or performance model the
+same definitions as your other tools.
 
-## Files generated
+The headers don't execute instructions. Each instruction's `behavior:` is included as a string for
+reference. For a model that runs programs, generate [QEMU](../qemu/README.md).
 
-Per ISA, in `<out>/<Isa>/` (`<Isa>` is the ISA name in PascalCase - `npu-probe` → `NpuProbe`; the
-C++ namespace is the lowercase `npu_probe`):
+`-t all` doesn't include this target.
 
-| File | Purpose |
-|---|---|
-| `<Isa>.h` | Umbrella header - `#include` this; it pulls in the four below. |
-| `<Isa>Enums.h` | `enum class Op` (one per instruction) + `mnemonic()`; `RegClass` + `reg_class_name()`; `Category` (from each instruction's `exec_type`); `OperandKind`. For register files typed with a custom [`ScalarType`](../../yaml/types.md), a `using <file>_elem_t = …;` typedef and its `#include`. |
-| `<Isa>InstrInfo.h` | `struct InstrInfo` / `OperandInfo` and an `info(Op)` table: opcode, `mask`/`match`, operands (name, bit range, kind, register class), category, `exec_type`, the source `behavior:` string, and `latency`. |
-| `<Isa>Decoder.h` | `Op decode(word)` (most-specific match first), `get_bits()` / `sext()`, and `decode_imm(Op, word)` that reassembles split and signed immediates. Words wider than 64 bits use a little-endian byte-array `Word` plus a `get_bits_wide()` accessor (see below). |
-| `<Isa>Encoder.h` | `encode_<OP>(operands…) -> word`, one inline function per instruction - the **inverse** of the decoder. Sets the fixed bits from the manifest and places each register index / immediate (distributing split immediates) into its schema field. |
-| `example_main.cpp` | A runnable usage sketch (decode a word, inspect its fields). |
-| `INTEGRATE.md` | Step-by-step adoption notes. |
+## Use it
 
-A `.clang-format` (LLVM style) is also written at the **output root**, beside the `<Isa>/` folder;
-pass `--clang-format` to format the headers in place.
-
-Include the umbrella and you have the whole description:
+Include the umbrella header:
 
 ```cpp
 #include "NpuProbe/NpuProbe.h"
@@ -37,46 +26,49 @@ const auto &i  = npu_probe::info(op);          // opcode, operands, category, la
 const char *m  = npu_probe::mnemonic(op);
 ```
 
-## What it is - and isn't
+- `decode(word)` returns the instruction.
+- `info(op)` returns its opcode, operands, category, behavior string, and latency. The latency comes
+  from the uArch manifest that you pass with `--uarch`. Without one, it is 1.
+- `decode_imm(op, word)` returns the immediate, with split fields joined and signs extended.
+- `encode_<OP>(operands...)` builds the instruction word.
 
-It **is** a description: enums, a decoder, and instruction metadata generated from the same
-manifests as every other target, so it can never drift from your simulator or compiler. The
-intended use is to drop the shared decode + metadata into an **existing C++ performance or cycle
-model** instead of hand-maintaining a parallel copy.
+The tests encode instructions, decode the result, and check that the two agree.
 
-It **is not** a simulator. The `behavior:` string is carried verbatim as a *reference* (it is not
-executable) - you write the compute in your own model. For an executable model, generate
-[`-t qemu`](../qemu/README.md) instead.
+## Generated files
 
-This is also **the decoder and encoder** for the project: `decode()` + `info()` + `decode_imm()`
-recover an instruction and its operands from raw bytes, and `encode_<OP>(…)` builds the word back
-from operands. Both derive from the same manifest field layout, so they round-trip - the test suite
-encodes with the encoder and decodes with the decoder and checks they agree. There is intentionally
-no separate LLVM `MCDisassembler`; the LLVM target covers the MC *encoder* path (code emitter,
-fixups), and these headers are the standalone, compile-tested decode/encode side.
+The files go in `<out>/<Isa>/`, where `<Isa>` is your ISA's name in PascalCase. `npu-probe` becomes
+`NpuProbe`, and its C++ namespace is `npu_probe`.
 
-## Decoding any instruction width
+| File | Contents |
+|---|---|
+| `<Isa>.h` | The umbrella header, which includes the four below |
+| `<Isa>Enums.h` | Enums for instructions, register files, categories, and operand kinds, with functions that return their names |
+| `<Isa>InstrInfo.h` | The `InstrInfo` and `OperandInfo` structs and the `info()` table |
+| `<Isa>Decoder.h` | `decode()`, `decode_imm()`, `get_bits()`, and `sext()` |
+| `<Isa>Encoder.h` | One `encode_<OP>()` function per instruction |
+| `example_main.cpp` | A program that decodes a word and prints its fields |
+| `INTEGRATE.md` | Instructions for adding the headers to your project |
 
-For instruction words up to 64 bits the `Word` is a plain `uint64_t`. For wider encodings (up to the
-512-bit cap - accelerator ISAs like a 320-bit NPU word) the `Word` is a little-endian
-`std::array<uint8_t, N>` and:
+A `.clang-format` file goes in `<out>/`. To format the headers as they are generated, pass
+`--clang-format`.
 
-- `get_bits(word, start, width)` reads up to **64 bits** of a field (the common case: opcodes,
-  register indices, immediates).
-- `get_bits_wide(word, start, width, out)` reads a field of **any width** into a little-endian byte
-  buffer - for a field that doesn't fit in 64 bits, such as a structured operand. Its sub-fields,
-  each ≤ 64 bits, are still read with `get_bits`.
-- `decode()` matches fixed fields (opcode/constant/reserved) in ≤ 64-bit chunks, so every bit of a
-  field wider than 64 bits is checked - a wide reserved or constant field is never truncated.
+## Instructions wider than 64 bits
+
+For instructions up to 64 bits, `Word` is a `uint64_t`. For wider ones, up to 512 bits, it is a
+`std::array<uint8_t, N>` in little-endian order. Two functions read fields from it:
+
+- `get_bits(word, start, width)` reads up to 64 bits.
+- `get_bits_wide(word, start, width, out)` reads a field of any width into a byte buffer. Use it for a
+  wide structured operand.
+
+`decode()` checks every bit of a wide fixed field, in pieces of up to 64 bits.
 
 ## Custom element types
 
-A register file whose element is a [`kind: ScalarType`](../../yaml/types.md) with a `cpp_type` /
-`cpp_include` gets a `using <file>_elem_t = <cpp_type>;` typedef in `<Isa>Enums.h`, and the header
-is `#include`d so the typedef resolves. The bundled
-[`npu-probe`](../../../examples/npu-probe/) example does this for its `fp8_e4m3` tile/vector files
-(`#include <npu_fp8.h>`, `using qreg_elem_t = fp8e4m3_t;`).
+If a register file uses a [`ScalarType`](../../yaml/types.md#scalartype) with a C++ type,
+`<Isa>Enums.h` includes the type's header and declares an alias for it. For `npu-probe`, that gives
+`using qreg_elem_t = fp8e4m3_t;`. You supply the header.
 
-## Current boundaries
+## Limitations
 
-This project's boundaries are consolidated in one place - see [Limitations](../../limitations.md#c-isa-headers).
+See [the limits of the C++ headers](../../limitations.md#c-isa-headers).
