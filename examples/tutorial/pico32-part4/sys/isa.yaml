@@ -5,7 +5,7 @@ metadata:
   description: >
     pico32 + a control/status register (CSR) file, layered with extends:. This
     layer declares only `state.csrs`, so it inherits pico32's register file,
-    ABI, instructions, triple and machine unchanged — and adds the machine's
+    ABI, instructions, triple and machine unchanged, and adds the machine's
     architectural CSRs (counters + trap state). The declared CSRs flow into the
     generated QEMU CPU state, the SystemVerilog, and the reference manual, each
     with their field layout and access mode.
@@ -109,7 +109,7 @@ apiVersion: isa-archive/v1
 kind: Schema
 metadata:
   name: SystemPriv
-  description: Privileged, operand-less — ecall / mret (selected by funct12)
+  description: "Privileged, operand-less: ecall / mret (selected by funct12)"
 spec:
   length: 32
   fields:
@@ -123,7 +123,7 @@ apiVersion: isa-archive/v1
 kind: Schema
 metadata:
   name: CSRType
-  description: CSR access — rd ← CSR (and optionally CSR ← rs1); CSR fixed per instr
+  description: "CSR access: rd ← CSR (and optionally CSR ← rs1); CSR fixed per instr"
 spec:
   length: 32
   fields:
@@ -135,7 +135,7 @@ spec:
 ---
 apiVersion: isa-archive/v1
 kind: Instruction
-metadata: { name: ECALL, description: "Environment call — raise an M-mode trap" }
+metadata: { name: ECALL, description: "Environment call: raise an M-mode trap" }
 spec:
   schema: SystemPriv
   opcode: SYSTEM
@@ -145,7 +145,7 @@ spec:
 ---
 apiVersion: isa-archive/v1
 kind: Instruction
-metadata: { name: MRET, description: "Machine-mode trap return — resume at mepc" }
+metadata: { name: MRET, description: "Machine-mode trap return: resume at mepc" }
 spec:
   schema: SystemPriv
   opcode: SYSTEM

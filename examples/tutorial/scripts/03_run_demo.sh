@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# 03_run_demo.sh — Step 3: compile a program and run it on the generated sim
+# 03_run_demo.sh: Step 3: compile a program and run it on the generated sim
 #
 # Prerequisites:
 #   bash 01_build_qemu.sh   (builds qemu-system-<isa>)

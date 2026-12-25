@@ -3,7 +3,7 @@ kind: Project
 metadata:
   name: pico32-soc
   description: >
-    Example Project manifest — generates the pieces of pico32 a real project
+    Example Project manifest: generates the pieces of pico32 a real project
     needs, each into its own path. Run with:  isa-archive build project.yaml
 spec:
   # ISA(s) and uArch this project builds (paths are relative to this file).

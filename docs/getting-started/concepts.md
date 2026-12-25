@@ -1,80 +1,73 @@
 # Concepts
 
-## The pipeline
+## From manifests to a toolchain
 
 ```mermaid
 flowchart LR
-    Y["YAML manifests<br/><i>isa · schemas · instrs<br/>operands · enums</i>"] --> V["Validated model<br/><i>every field checked first</i>"]
+    Y["YAML manifests<br/><i>ISA · schemas · instructions<br/>operands · enums</i>"] --> V["Validated model"]
     V --> QEMU["qemu<br/><i>a CPU for QEMU</i>"]
     V --> LLVM["llvm<br/><i>a clang backend</i>"]
     V --> ASM["asm<br/><i>an assembler</i>"]
-    V --> CR["c / rust<br/><i>intrinsics headers</i>"]
+    V --> CR["c and rust<br/><i>intrinsics</i>"]
+    V --> CPP["cpp-isa<br/><i>C++ headers</i>"]
     V --> SV["verilog<br/><i>RTL skeletons</i>"]
-    V --> DOCS["docs<br/><i>a reference manual</i>"]
+    V --> DOCS["docs<br/><i>a manual</i>"]
 ```
 
-You describe the *architecture* once; each generator derives its own view of
-it. Nothing is hand-maintained per target.
+ISA-Archive loads your manifests, validates them, and passes the result to a generator. Every
+generator reads the same model, so a field position or an opcode has one definition.
 
-## The manifest kinds
+## Manifest kinds
 
-An ISA project is a set of YAML documents, each with a `kind`:
+An ISA project is a set of YAML documents. Each document has a `kind`.
 
-- **ISA** - the root. Names the ISA, sets the data width (`xlen`) and byte
-  order, declares the register files and CSRs, the ABI, the machine layout
-  for QEMU, and pulls in everything else via `includes:` globs. One per ISA
-  (another ISA can `extends:` it).
-- **Schema** - a bit layout: which bits are the opcode, which name a register,
-  which hold an immediate. Many instructions share one schema (think "R-type").
-- **Instruction** - one operation: which schema, what fixed values fill the
-  opcode/function fields, and a `behavior:` describing what it does.
-- **Operand** - a structured value type (bit-fields within a register or
-  immediate), usable from behaviors like a struct.
-- **Enum** / **Constant** - named values, so `funct3: F3_BRANCH.BEQ` replaces
-  magic numbers.
-- **uArch** - a micro-architecture (functional units, latencies) layered *on
-  top of* an ISA; consumed by the Verilog generator. The same ISA can have
-  several.
+- An **ISA** is the root. It sets the data width (`xlen`) and the byte order, declares the registers
+  and control registers, and lists the other files in `includes:`.
+- A **Schema** is a bit layout. It says which bits hold the opcode, a register number, or an
+  immediate. Many instructions share one schema.
+- An **Instruction** is one operation. It picks a schema, fills in the fixed bits, and says what the
+  operation does in `behavior:`.
+- A **Constant** and an **Enum** give names to numbers, so you can write `funct3: F3_BRANCH.BEQ`
+  instead of `funct3: 0`.
+- An **Operand** gives a value named bit fields, like a struct.
+- A **uArch** describes hardware that implements the ISA, such as functional units and their
+  latencies. One ISA can have several.
 
-They reference each other by name: an Instruction names its Schema; a Schema
-field names a register file (`type: gpr`) or an enum (`type: enum.F3_ALU`);
-an Instruction's `opcode: STORE` names a Constant. The
-[manifest reference](../yaml/README.md) covers every field of every kind.
+Manifests refer to each other by name. An instruction names its schema, and a schema field names a
+register file (`type: gpr`) or an enum (`type: enum.F3_ALU`). The
+[manifest reference](../yaml/README.md) covers the remaining kinds and every field.
 
-## One behavior, many consumers
-
-The heart of each instruction is one line (or a few) of Python-like code:
+## One behavior for every target
 
 ```yaml
 behavior: "rd = rs1 + rs2"
 ```
 
-That single line becomes, depending on the generator:
+Each generator turns that line into something different:
 
-- a **QEMU helper** (`env->gpr[rd] = rs1_val + rs2_val;`) or a direct JIT op,
-- an **LLVM selection pattern** (`(set GPR:$rd, (add GPR:$rs1, GPR:$rs2))`),
-- **SystemVerilog** datapath logic,
-- a line in the **reference manual**.
+- QEMU gets a C helper or a direct JIT operation.
+- LLVM gets a selection pattern, `(set GPR:$rd, (add GPR:$rs1, GPR:$rs2))`.
+- SystemVerilog gets a datapath assignment.
+- The manual shows the line itself.
 
-Because one source feeds four consumers, the language is strict: every
-expression has a known bit width, and width mismatches or unsupported
-constructs are generation-time errors naming the instruction - never silently
-wrong code in one of the four outputs. See [the behavior DSL](../yaml/behavior.md).
+Several outputs depend on one line, so the language is strict. Every expression has a known bit
+width. If the two sides of an assignment don't match, the loader rejects the instruction. See the
+[behavior language reference](../yaml/behavior.md).
 
-## What "the compiler is complete" means
+## What a compiler needs beyond a simulator
 
-A simulator can execute *any* behavior. A C compiler needs more: it must know
-which instruction adds, which one loads 32 bits, which one is the stack-pointer
-adjustment, and which registers hold arguments. Two mechanisms provide this:
+A simulator can run any behavior. A C compiler has to know more: which instruction adds, which one
+loads a word, which one moves the stack pointer, and which registers hold arguments.
 
-- **Compiler roles** - tags like `alu_rr.add` or `frame.sp_adjust`, mostly
-  *inferred from the behavior automatically*, occasionally declared by hand.
-- **A target profile** - the ISA declares what its compiler is *for*:
-  `c-baremetal` (compile freestanding C - the default), `kernel-only`
-  (a compute accelerator: no stack, no calls, nothing required), or `custom`.
+You supply that knowledge in two ways:
 
-Every `-t llvm` run writes a `COMPILER_COVERAGE.md` scorecard telling you
-exactly what your ISA can lower and what's missing. The
-[roles & coverage guide](../targets/compiler/roles-and-coverage.md) explains how to
-read it; [part 3 of the tutorial](../../examples/tutorial/pico32-part3/README.md)
-walks the whole journey from "simulates" to "compiles C".
+- **Compiler roles** are tags such as `alu_rr.add` and `frame.sp_adjust`. ISA-Archive infers most of
+  them from behaviors, and you add the rest by hand.
+- **A target profile** says what the compiler is for. `c-baremetal` is the default and must compile
+  freestanding C. `kernel-only` is for accelerators with no stack. `custom` requires the roles that
+  you list.
+
+Every `-t llvm` run writes `COMPILER_COVERAGE.md`, which shows the roles your ISA fills and the ones
+it lacks. [Roles and coverage](../targets/compiler/roles-and-coverage.md) explains the report, and
+[part 3 of the tutorial](../../examples/tutorial/pico32-part3/README.md) uses it to reach a working
+C compiler.

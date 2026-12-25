@@ -1,30 +1,27 @@
-# pico32f - single-precision floating point
+# pico32f: floating point
 
-An extension layer (`extends: ../isa.yaml`) that gives pico32 a **second
-register class** and a **hard-float ABI** - the case that exercises the
-generator's multi-register-class and floating-point paths.
+This extension adds single-precision floating point to pico32 with `extends: ../isa.yaml`.
 
 ## What it adds
 
-- **`fpr`** - 32 single-precision (`f32`) registers with their own ABI names
-  (`fa0..fa3`, `fs0..fs1`, `ft0..ft2`).
-- **FADD / FSUB / FMUL** - float arithmetic. The compiler infers the float
-  operation from the behavior (`rd = rs1 + rs2`) because the operands live in
-  the `f32` file - no separate "this is float" flag needed.
-- **FLW / FSW** - move 32-bit values between memory and `fpr` (the address base
-  is an ordinary `gpr`).
-- A **hard-float calling convention**: `abi.fp_arg_registers` / `fp_ret_registers`
-  pass and return floats in `fa*`.
+- **Registers:** a second file, `fpr`, with 32 registers of type `f32`. Their ABI names include `fa0`
+  to `fa3`, `fs0`, `fs1`, and `ft0` to `ft2`.
+- **Arithmetic:** `FADD`, `FSUB`, and `FMUL`. Their behaviors look like the integer ones, such as
+  `rd = rs1 + rs2`. The compiler treats them as floating point because the registers hold `f32`
+  values.
+- **Memory:** `FLW` and `FSW` load and store a float. The address comes from an integer register.
+- **Function calls:** `fp_arg_registers` and `fp_ret_registers` in the `abi:` block pass floats in
+  `fa*` registers.
 
-## Why the gpr file is repeated
+## Why it repeats the `gpr` file
 
-The loader inherits a base ISA's register files **only when the extension
-declares none of its own** (`compiler/loader.py`). Because `fp/` introduces
-`fpr`, it must also restate the inherited `gpr` file (and the `abi` block, to
-add the `fp_*` registers). Everything else - schemas, instructions, constants,
-the riscv32 triple, the machine - is inherited.
+An extension that declares any register file replaces the base's whole list. This one adds `fpr`, so it
+must also repeat `gpr`. It repeats the `abi:` block to add the floating-point registers. It inherits
+everything else.
 
 ## Try it
+
+Run these commands from this directory:
 
 ```sh
 # A compiler with a real float register class + FADD patterns:
@@ -36,12 +33,10 @@ grep -n 'FPR : RegisterClass\|ISD::FADD\|CCIfType<\[f32' \
 uv run isa-archive generate -i isa.yaml -t qemu-isa -o build/fp-qemu
 ```
 
-`programs/float.c` compiles to FLW + FMUL + FADD with the clang built from this
-ISA (see [`../../scripts/02_build_llvm.sh`](../../scripts/02_build_llvm.sh)),
-using the hard-float calling convention.
+After you build `clang` from this ISA, it compiles [`programs/float.c`](programs/float.c) to `FLW`,
+`FMUL`, and `FADD`. [`02_build_llvm.sh`](../../scripts/02_build_llvm.sh) shows the build steps.
 
-## Current boundaries
+## Limitations
 
-- No float↔int conversion (`FCVT`) or float compare/branch - out of scope for a
-  minimal showcase, so `float.c` checks its result by bit pattern rather than
-  printing it.
+There are no instructions that convert between floats and integers or compare floats. For that reason,
+`float.c` checks the bits of its result instead of printing it.

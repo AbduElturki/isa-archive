@@ -1,46 +1,37 @@
 # Examples
 
-Two example ISAs, each making a different point about what ISA-Archive can do.
+| Example | What it is |
+|---|---|
+| [`tutorial/`](tutorial/README.md) | pico32, a 32-bit CPU that you build in four parts |
+| [`npu-probe/`](npu-probe/README.md) | An accelerator that doesn't run C |
+| [`wide-probe/`](wide-probe/), [`wide-probe-be/`](wide-probe-be/) | The smallest ISAs with 128-bit instructions, in little-endian and big-endian |
 
-## `tutorial/` - pico32, a CPU you build from scratch
+## pico32
 
-The main event. **pico32** is a small 32-bit CPU grown across four snapshots -
-from a four-instruction toy you can emulate, to a freestanding-C target with its
-own clang backend, to an extensible ISA with a hardware-scheduling model. Each
-snapshot is a working manifest set with its own `README.md` walkthrough:
+Each part of the tutorial has a complete set of manifests and a walkthrough:
 
 | Snapshot | What it adds |
 |---|---|
-| [`pico32-part1`](tutorial/pico32-part1/) | Minimal ISA + QEMU board - 4 instructions, emulate `hello.s` |
-| [`pico32-part2`](tutorial/pico32-part2/) | A real instruction set - constants, enums, split immediates, branches, jumps; assembly loops |
-| [`pico32-part3`](tutorial/pico32-part3/) | Compiling C - ABI, compiler roles, object-format identity; an LLVM backend that compiles `fib.c` |
-| [`pico32-part4`](tutorial/pico32-part4/) | Growing the ISA - `exec_type` tags, a uArch model, and `extends:`-based extension layers |
+| [`pico32-part1`](tutorial/pico32-part1/README.md) | Four instructions and a QEMU board |
+| [`pico32-part2`](tutorial/pico32-part2/README.md) | Branches, loads, and jumps, so you can write loops |
+| [`pico32-part3`](tutorial/pico32-part3/README.md) | A calling convention and compiler roles, so you can compile C |
+| [`pico32-part4`](tutorial/pico32-part4/README.md) | A uArch manifest and three extensions |
 
-Part 4 ships three independent extension layers (each `extends:` the base),
-showing one ISA can host many add-ons without forking:
+Each extension in part 4 uses `extends:` to build on the same base:
 
-- [`pico32-part4/mul/`](tutorial/pico32-part4/mul/) - a hardware multiply
-- [`pico32-part4/fp/`](tutorial/pico32-part4/fp/) - single-precision floating point (a second register class + hard-float ABI)
-- [`pico32-part4/sys/`](tutorial/pico32-part4/sys/) - control/status registers + system instructions
+- [`mul/`](tutorial/pico32-part4/mul/) adds a multiply instruction.
+- [`fp/`](tutorial/pico32-part4/fp/README.md) adds single-precision floating point.
+- [`sys/`](tutorial/pico32-part4/sys/README.md) adds control registers, traps, and interrupts.
 
-[`tutorial/scripts/`](tutorial/scripts/) automates the end-to-end QEMU + LLVM
-build the tutorial walks through by hand.
+The scripts in [`tutorial/scripts/`](tutorial/scripts/) build QEMU and LLVM and run a demo.
 
-Start at [the tutorial index](tutorial/README.md).
+## Generate from an example
 
-## `npu-probe/` - the not-a-CPU
-
-A deliberately non-CPU target that proves the generator isn't secretly
-RISC-V-shaped: **big-endian**, **128-bit vector** and **1-bit predicate**
-register files, 64-bit instruction words, and a stack-less `kernel-only`
-compiler profile. It exists to validate the tool's support for accelerators, not just CPUs.
-See [`npu-probe/README.md`](npu-probe/README.md).
-
-## Generating from an example
+Run these commands from the repository root:
 
 ```sh
 uv run isa-archive generate -i examples/tutorial/pico32-part4/isa.yaml -t all -o build/pico32
 uv run isa-archive generate -i examples/npu-probe/isa.yaml             -t c   -o build/npu
 ```
 
-See [`docs/cli.md`](../docs/cli.md) for every target.
+The [CLI reference](../docs/cli.md) lists every target.

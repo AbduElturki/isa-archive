@@ -1,17 +1,25 @@
-# The standalone assembler (`-t asm`)
+# The standalone assembler
 
 ```sh
 isa-archive generate --isa my-isa/isa.yaml -t asm -o build/asm
 ```
 
-## Files generated
+The target writes two files:
 
-| File | Purpose |
+| File | Contents |
 |---|---|
-| `{isa}_asm.py` | A self-contained Python assembler (executable, zero dependencies). Knows your mnemonics, register names *and ABI aliases*, encodings (including [split immediates](../../yaml/schemas.md#split-immediates)), and the machine's load address. |
-| `linker.ld` | A matching linker script for the `machine:` memory map (one per output directory). |
+| `{isa}_asm.py` | A Python assembler with no dependencies. It knows your mnemonics, register names, ABI aliases, and encodings. |
+| `linker.ld` | A linker script for the memory map in your [`machine:`](../../yaml/isa.md#machine) block |
 
-## Assembling
+## When to use it
+
+- **To run your first programs.** The assembler works as soon as your manifests parse, with nothing
+  to build. [Part 1 of the tutorial](../../../examples/tutorial/pico32-part1/README.md) uses it.
+- **When no linker supports your encodings.** The assembler places the whole program itself, so it
+  doesn't need [relocations](../compiler/build-and-use.md#linking).
+- **To check encodings.** Assemble one instruction and compare the bytes with the ones you expect.
+
+## Run it
 
 ```sh
 $ python3 build/asm/pico32_asm.py hello.s -o hello.bin        # raw binary
@@ -19,7 +27,10 @@ $ python3 build/asm/pico32_asm.py hello.s -o hello.elf --elf  # ELF (for QEMU -k
 Written 120 bytes → hello.elf
 ```
 
-Source syntax:
+Without `-o`, the output takes the name of the input. Without `--elf`, the output is a raw binary.
+The program starts at the reset vector unless you pass `--base` with another address.
+
+## Syntax
 
 ```asm
 .text                       # sections: .text .data .bss .rodata
@@ -32,22 +43,34 @@ loop:                       # labels; branch/jump targets are labels or integers
     .word 1, 2, 3           # data directives: .byte .half .word .align
 ```
 
-Operand order follows the schema's field order (destination register first,
-then sources, then the immediate). Branch and jump targets are labels -
-the assembler computes the PC-relative offsets and packs the scattered
-immediate bits.
+Comments start with `#` or `//`. Labels end with a colon.
 
-## When this is your whole toolchain
+### Operands
 
-- **Bring-up** - it exists the moment your YAML parses; nothing to build.
-  [Tutorial part 1](../../../examples/tutorial/pico32-part1/README.md) runs its
-  first program this way.
-- **Invented encodings** - if your immediate placements don't match any
-  existing architecture, [no stock linker can link your objects](../compiler/build-and-use.md#linking-the-elf-reality);
-  this assembler doesn't need one (it places the whole program itself).
-- **Encoding checks** - quick "does this assemble to the bits I expect"
-  experiments, golden files in CI.
+Write the destination register first, then the source registers, then the immediate. Branches and
+jumps take a label or an integer, and the assembler calculates the offset.
 
-## Current boundaries
+Loads and stores have a second form. If an instruction's
+[`exec_type`](../../yaml/instructions.md#exec_type) contains `mem_load` or `mem_store`, write the
+address as `offset(base)`:
 
-This project's boundaries are consolidated in one place - see [Limitations](../../limitations.md#assembler).
+```asm
+    lw   a0, 8(sp)
+    sw   a0, 8(sp)
+```
+
+The pico32 snapshots add these tags in part 4, so parts 1 to 3 use `sw r1, r2, 0` and part 4 uses
+`sw r2, 0(r1)`.
+
+### Directives
+
+| Directive | Effect |
+|---|---|
+| `.text`, `.data`, `.bss`, `.rodata` | Accepted, but the output keeps the order of the source |
+| `.byte`, `.half`, `.word` | Emit 8-bit, 16-bit, or 32-bit values |
+| `.ascii`, `.string`, `.asciz` | Emit text. The last two add a zero byte. |
+| `.align N` | Pads to a multiple of 2^N bytes |
+
+## Limitations
+
+See [what the assembler can't do](../../limitations.md#assembler).

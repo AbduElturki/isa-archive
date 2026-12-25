@@ -10,7 +10,7 @@
 // One encoder per instruction: build the raw instruction word from its operands.
 // The fixed bits (opcode / constants / reserved) come from the manifest; register
 // indices and the immediate are placed into their schema fields. Inverse of the
-// decoder ({{ cls }}Decoder.h) — encode then decode round-trips.
+// decoder ({{ cls }}Decoder.h). Decoding an encoded word returns the same fields.
 
 namespace {{ ns }} {
 

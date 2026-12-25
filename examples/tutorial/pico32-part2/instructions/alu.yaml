@@ -57,7 +57,7 @@ apiVersion: isa-archive/v1
 kind: Instruction
 metadata:
   name: LUI
-  description: Load upper immediate — set the top 20 bits of a register
+  description: "Load upper immediate: set the top 20 bits of a register"
 spec:
   schema: UType
   opcode: LUI_OP

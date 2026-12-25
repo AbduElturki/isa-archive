@@ -2,7 +2,7 @@ apiVersion: isa-archive/v1
 kind: ISA
 metadata:
   name: pico32m
-  description: pico32 + hardware multiply — an extension, not a fork.
+  description: pico32 with a hardware multiply instruction
 spec:
   version: "0.4"
   extends: "../isa.yaml"

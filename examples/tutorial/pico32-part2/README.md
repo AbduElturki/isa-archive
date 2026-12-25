@@ -1,29 +1,26 @@
-# Part 2 - A real instruction set
+# Part 2: Branches, loads, and jumps
 
-Part 1's CPU computes straight ahead and falls off the end. This part adds
-control flow and loads - and tidies the project the way real ISAs are
-organized. By the end: thirteen instructions, and assembly programs with
-loops running on your simulator.
+In this part, you add nine instructions and write programs with loops. You also split the project into
+several files, as larger ISAs do.
 
-The finished files are in this directory.
+This directory has the finished files. The text shows the parts that are new, so copy the remaining
+schemas and instructions from here.
 
-## What we're adding and why
+## What you'll add
 
-| Instructions | Why |
+| Instructions | Purpose |
 |---|---|
-| `SUB`, `OR` | a believable ALU |
-| `LW` | read memory back (part 1 could only write) |
-| `BEQ`, `BNE`, `BLT`, `BLTU` | decisions and loops |
-| `JAL`, `JALR` | jumps - and, quietly, function calls for part 3 |
+| `SUB`, `OR` | More arithmetic |
+| `LW` | Reads memory |
+| `BEQ`, `BNE`, `BLT`, `BLTU` | Decisions and loops |
+| `JAL`, `JALR` | Jumps and function calls |
 
-Not random picks: equality *and* ordering branches, word load *and* store,
-jump *and* indirect-jump-with-link are exactly the shapes a C compiler will
-demand in part 3. We're laying its table.
+The C compiler in part 3 needs instructions of these kinds.
 
-## Tidy first: constants, enums, multiple files
+## Name the numbers
 
-Magic numbers (`opcode: 0x33`, `funct3: 0`) don't scale. Move them to named
-[Constants and Enums](../../../docs/yaml/types.md) in a `constants.yaml`:
+Numbers such as `opcode: 0x33` are hard to read. Create `constants.yaml` and give them names with
+[Constant and Enum](../../../docs/yaml/types.md) manifests:
 
 ```yaml
 apiVersion: isa-archive/v1
@@ -39,15 +36,7 @@ spec:
   values: { BEQ: 0, BNE: 1, BLT: 4, BLTU: 6 }
 ```
 
-…and split instructions into a directory. The ISA root pulls everything in
-by glob:
-
-```yaml
-  includes:
-    - "schemas.yaml"
-    - "constants.yaml"
-    - "instructions/*.yaml"
-```
+Then rename `layouts.yaml` to `schemas.yaml`, and split the instructions into a directory:
 
 ```
 pico32/
@@ -60,15 +49,21 @@ pico32/
     control.yaml        # BEQ BNE BLT BLTU JAL JALR
 ```
 
-Instructions now read like a datasheet - `opcode: BRANCH`,
-`funct3: F3_BRANCH.BEQ` - and a schema field can declare
-`type: enum.F3_BRANCH` so fills are validated against the member list.
+List the files in `isa.yaml`, and change `version` to `"0.2"`:
 
-## The branch layout - split immediates, for real
+```yaml
+  includes:
+    - "schemas.yaml"
+    - "constants.yaml"
+    - "instructions/*.yaml"
+```
 
-Part 1's SType split an immediate in two. The branch format scatters a
-13-bit, 2-byte-aligned offset across **four** fields (bit 0 is always zero
-and isn't stored at all):
+An instruction can now say `opcode: BRANCH` and `funct3: F3_BRANCH.BEQ`.
+
+## Add the branch layout
+
+A branch holds a 13-bit offset. Bit 0 is always zero, so the instruction doesn't store it. The other
+bits are split across four fields:
 
 ```yaml
 apiVersion: isa-archive/v1
@@ -88,8 +83,7 @@ spec:
     - { name: imm_12,   start: 31, width: 1, role: immediate }
 ```
 
-And the behavior reassembles the logical offset - the trailing literal `0`
-supplies the implied bit:
+The behavior joins the four pieces, and the final `0` supplies bit 0:
 
 ```yaml
 apiVersion: isa-archive/v1
@@ -107,28 +101,25 @@ spec:
   description: "if rs1 == rs2: pc ← pc + sext(offset)"
 ```
 
-Assigning `pc` *is* what makes it a branch - the simulator derives
-taken/fall-through handling, and (next part) the compiler derives the branch
-condition, from this one definition. `BNE` is the same with `!=`; for the
-ordering pair note the signedness rule:
+Because this behavior assigns `pc`, the instruction is a branch. `BNE` is the same with `!=`.
+
+Comparisons are unsigned unless you use `signed()`. This is the difference between `BLT` and `BLTU`:
 
 ```yaml
-# BLT - signed comparison must say so
+# BLT: signed comparison must say so
 behavior: |
   if signed(rs1) < signed(rs2):
       pc = pc + sext({imm_12, imm_11, imm_10_5, imm_4_1, 0}, 13)
 
-# BLTU - comparisons are unsigned by default
+# BLTU: comparisons are unsigned by default
 behavior: |
   if rs1 < rs2:
       pc = pc + sext({imm_12, imm_11, imm_10_5, imm_4_1, 0}, 13)
 ```
 
-## Jumps
+## Add the jumps
 
-`JAL` saves the return address and jumps PC-relative (its 21-bit offset
-scatters across four fields - same trick, see this directory's `schemas.yaml`);
-`JALR` jumps through a register:
+`JAL` saves the return address and jumps by an offset. `JALR` jumps to an address in a register:
 
 ```yaml
 # JAL (JType)
@@ -142,12 +133,12 @@ behavior: |
   pc = rs1 + imm
 ```
 
-Two statements: the link write and the jump. Call `JAL r1, target` /
-return `JALR r0, r1, 0` - function calls, one part early.
+To call a function, write `jal r1, target`. To return from it, write `jalr r0, r1, 0`.
 
-## Rebuild and run
+## Rebuild
 
-The ten-second loop:
+Validate the ISA, then rebuild the simulator and the assembler. The QEMU build takes about ten seconds
+this time:
 
 ```sh
 $ isa-archive parse pico32/isa.yaml
@@ -158,7 +149,9 @@ $ ninja -C qemu-build        # ~10 s
 $ isa-archive generate --isa pico32/isa.yaml -t asm -o build/asm
 ```
 
-First loop - `loop.s` prints the alphabet with a backward branch:
+## Print the alphabet
+
+Save this program as `loop.s`. It prints a character, adds one, and branches back until it passes `Z`:
 
 ```asm
 .text
@@ -180,8 +173,7 @@ print_loop:
     sw    r4, r5, 0
 ```
 
-Labels are all the assembler needs - it computes the PC-relative offset and
-scatters the bits into the four immediate fields:
+Assemble and run it. The assembler calculates the branch offset from the label:
 
 ```sh
 $ python3 build/asm/pico32_asm.py loop.s -o loop.elf --elf
@@ -192,9 +184,14 @@ $ echo $?
 0
 ```
 
-Second program - `sum.s` (in this directory's `programs/`) stores 1 to 5 to RAM,
-loads them back, sums them, and **checks its own answer** with `BEQ`,
-printing `OK` or `NO`:
+## Add up an array
+
+Copy [`programs/sum.s`](programs/sum.s) from this directory. It stores the numbers 1 to 5 in memory,
+loads them, and adds them up. It then checks the total with `BEQ`, and prints `OK` or `NO`:
+
+```sh
+$ python3 build/asm/pico32_asm.py sum.s -o sum.elf --elf
+```
 
 ```sh
 $ qemu-build/qemu-system-pico32 -M pico32-virt -display none -serial stdio \
@@ -204,16 +201,11 @@ $ echo $?
 0
 ```
 
-A CPU that can be wrong and know it. Debugging tip for when yours is: add
-`-d in_asm` to watch each instruction decode - wrong-looking disassembly
-means an encoding bug in your schema, not your program.
+If a program misbehaves, add `-d in_asm` to the QEMU command. It shows each instruction as QEMU
+decodes it. If one looks wrong, check the bit positions in its schema.
 
-## Current boundaries (of this 13-instruction CPU)
+## What this CPU can't do yet
 
-- It runs hand-written assembly only - one file, no symbols across files, no
-  C. Part 3 is where the compiler arrives, and the ISA is already
-  shape-complete for it.
-- Programs are placed by the standalone assembler at your reset vector; real
-  linking (sections, relocations) also arrives with part 3's toolchain.
+- It runs only assembly, with one source file per program. In part 3, you compile C and link it.
 
-[**Part 3: compiling C ->**](../pico32-part3/README.md)
+Next: [Part 3, Compile C](../pico32-part3/README.md)

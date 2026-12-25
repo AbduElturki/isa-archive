@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# 02_build_llvm.sh — Step 2: YAML → clang compiler for <isa>
+# 02_build_llvm.sh: Step 2: YAML → clang compiler for <isa>
 #
 # Generates a complete LLVM backend from the ISA YAML, clones LLVM 18,
 # integrates the generated files, and builds clang + llc. Defaults to the
@@ -40,7 +40,7 @@ echo "      Generated: $(find "$GEN_DIR" -type f | wc -l | tr -d ' ') files"
 # ── 2/5: Clone LLVM ──────────────────────────────────────────────────────────
 
 if [ ! -d "$LLVM_SRC/.git" ]; then
-    echo "[2/5] Cloning LLVM $LLVM_TAG (shallow — this may take a few minutes) ..."
+    echo "[2/5] Cloning LLVM $LLVM_TAG (shallow, this may take a few minutes) ..."
     git clone --depth=1 --branch "$LLVM_TAG" \
         https://github.com/llvm/llvm-project.git "$LLVM_SRC"
 else

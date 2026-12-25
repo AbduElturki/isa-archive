@@ -1,18 +1,21 @@
-# Part 4 - Growing the ISA
+# Part 4: Extend the ISA
 
-pico32 works end to end. This part is about *living* with it: adding an
-instruction without forking, shipping headers and a manual, and a first look
-at the hardware side. Shorter than the others - you already know the moves.
+In this part, you add a multiply instruction without editing pico32. You then generate C headers, a
+manual, and SystemVerilog.
 
-The finished files are in this directory.
+This directory has the finished files.
 
-## An extension, not a fork
+## Add an extension
 
-C programs that multiply currently fail to link - pico32 has no multiply, so
-the compiler emits a runtime-library call that isn't there. Let's add `MUL`.
-Rather than edit pico32, we layer an extension on top with `extends:`.
+C programs that multiply don't link yet, because pico32 has no multiply instruction. You'll add one in
+a separate ISA that extends pico32.
 
-A new directory `mul/` beside the ISA, with its own root:
+First, prepare the base:
+
+1. In `isa.yaml`, change `version` to `"0.4"`.
+2. In `constants.yaml`, add `MULDIV: 1` to the `F7_ALU` enum.
+
+Then create a `mul/` directory next to `isa.yaml`, with two files:
 
 ```yaml
 # mul/isa.yaml
@@ -20,7 +23,7 @@ apiVersion: isa-archive/v1
 kind: ISA
 metadata:
   name: pico32m
-  description: pico32 + hardware multiply - an extension, not a fork.
+  description: pico32 with a hardware multiply instruction
 spec:
   version: "0.4"
   extends: "../isa.yaml"      # inherit all of pico32
@@ -45,9 +48,8 @@ spec:
   description: "rd ← (rs1 × rs2)[31:0]"
 ```
 
-`pico32m` inherits pico32's registers, schemas, ABI, machine, *and* its target
-identity (triple, profile) - `extends:` carries the architecture's identity,
-not just its instruction list. Validate to see the combined ISA:
+`pico32m` inherits everything from pico32, including its registers, machine, ABI, and compiler
+settings. Validate it:
 
 ```sh
 $ isa-archive parse pico32/mul/isa.yaml
@@ -56,22 +58,16 @@ Validated pico32/mul/isa.yaml
   [pico32]   pico32  v0.4  xlen=32  8 schemas  13 instructions  0 operands  0 CSRs
 ```
 
-Fourteen instructions: pico32's thirteen plus MUL. The compiler infers the
-`alu_rr.mul` role from `rd = rs1 * rs2` - no tag needed.
+pico32m has fourteen instructions: the thirteen from pico32, and `MUL`. The compiler recognizes
+`rd = rs1 * rs2` as a multiply, so you don't need to tag it.
 
-This same pattern hosts **several independent extensions** off one base - this
-directory also ships [`fp/`](fp/README.md) (single-precision floating point: a
-second register class + hard-float ABI) and [`sys/`](sys/README.md)
-(control/status registers). Each `extends: ../isa.yaml` on its own.
+## Use the new instruction
 
-## Rebuild and watch the compiler use it
+Build QEMU and LLVM for `pico32m` as you did in parts 1 and 3. Use `pico32/mul/isa.yaml` as the ISA,
+`pico32m-softmmu` as the QEMU target, and `PICO32M` as the LLVM target. Your existing pico32 builds
+don't change.
 
-Generating from `pico32m` produces one self-contained backend - the
-extension already carries everything it inherited, so you build `pico32m`'s
-toolchain the same way you built pico32's in parts 1 and 3 (the
-`qemu-system-pico32` you built earlier stays put; this adds
-`qemu-system-pico32m`). With the multiply instruction available, the same
-`a * b` that failed to link now compiles to one instruction:
+Now `a * b` compiles to one instruction:
 
 ```sh
 $ clang --target=riscv32-unknown-elf -march=rv32i -mabi=ilp32 \
@@ -80,8 +76,8 @@ $ clang --target=riscv32-unknown-elf -march=rv32i -mabi=ilp32 \
 	mul	r3, r4, r3           # one instruction, not a library call
 ```
 
-(Source and the full build commands are in this directory's `programs/` and in
-[the compiler build guide](../../../docs/targets/compiler/build-and-use.md).) Run it:
+[`programs/mul.c`](programs/mul.c) in this directory multiplies 6 by 7 and checks the result. Compile
+it with `start.c` and `link.ld`, then run it:
 
 ```sh
 $ qemu-system-pico32m -M pico32m-virt -display none -serial stdio \
@@ -91,13 +87,10 @@ $ echo $?
 0
 ```
 
-One YAML file turned `*` from a link error into a hardware multiply.
+## Generate C headers
 
-## Ship headers for software
-
-Custom instructions are only useful if software can reach them.
-[`-t c` / `-t rust`](../../../docs/targets/intrinsics/README.md) emit typed headers -
-inline-asm wrappers, operand structs, CSR accessors:
+The [intrinsics target](../../../docs/targets/intrinsics/README.md) writes a C function for each
+instruction, so programs can use one directly:
 
 ```sh
 isa-archive generate --isa pico32/mul/isa.yaml -t c -o build/sw
@@ -108,21 +101,25 @@ isa-archive generate --isa pico32/mul/isa.yaml -t c -o build/sw
 static inline uint32_t isa_archive_mul(uint32_t rs1, uint32_t rs2) { ... }
 ```
 
-## Ship a manual
+## Generate a manual
 
-[`-t docs`](../../../docs/targets/reference-manuals/README.md) turns the same
-manifests - and your `description:` fields - into a reference manual:
+The [docs target](../../../docs/targets/reference-manuals/README.md) writes a reference manual. PDF
+output needs the `pdf` extra. If you don't have it, use `-f html`:
 
 ```sh
 isa-archive generate --isa pico32/mul/isa.yaml -t docs -f pdf -o build/manual
 # build/manual/pico32m_reference.pdf
 ```
 
-## A glimpse of hardware
+## Generate SystemVerilog
 
-Everything so far was software. The [`verilog` target](../../../docs/targets/verilog/README.md)
-turns your ISA + a [uArch manifest](../../../docs/yaml/uarch.md) into
-SystemVerilog. A minimal chassis, `uarch.yaml`:
+To generate hardware, you describe which unit runs each instruction. First, give each instruction an
+`exec_type`, such as `exec_type: alu_int`. The files in `instructions/` show the tag for each one.
+
+> **Note:** The `mem_load` and `mem_store` tags also change the assembler's syntax. After this step,
+> write `sw r2, 0(r1)` instead of `sw r1, r2, 0`.
+
+Then create `uarch.yaml`. Each block lists the tags that it handles:
 
 ```yaml
 apiVersion: isa-archive/v1
@@ -137,8 +134,7 @@ spec:
         handles: [mem_load, mem_store] }
 ```
 
-The `handles:` lists match the `exec_type` tags we added to the instructions
-in this part. Generate:
+Generate the modules:
 
 ```sh
 isa-archive generate --isa pico32/isa.yaml --uarch pico32/uarch.yaml \
@@ -147,29 +143,16 @@ isa-archive generate --isa pico32/isa.yaml --uarch pico32/uarch.yaml \
 # pico32-tiny_top.sv
 ```
 
-Each block module implements - in synthesizable SystemVerilog, from the same
-`behavior:` lines - every instruction it handles. It's a starting skeleton,
-not a finished core (see [the Verilog target's boundaries](../../../docs/targets/verilog/README.md#what-it-is--and-isnt)).
+Each module implements the instructions that its block handles. The result is a skeleton, not a
+finished CPU. The [SystemVerilog guide](../../../docs/targets/verilog/README.md) says what you'd need
+to add.
 
-## Where to go from here
+## Where to go next
 
-You've taken an ISA from an empty directory to a simulator, an assembler, a C
-compiler, software headers, a manual, and an RTL skeleton - all from YAML.
-Next:
+You now have a simulator, an assembler, a C compiler, headers, a manual, and a hardware skeleton, all
+generated from your YAML.
 
-- **[`fp/`](fp/README.md)** - a second register class (floating point) and a
-  hard-float calling convention, layered on with `extends:`.
-- **[`sys/`](sys/README.md)** - the machine's control/status registers.
-- **[`examples/npu-probe`](../../npu-probe/README.md)** - what this looks like
-  for an accelerator that *doesn't* run C (`kernel-only` profile, 128-bit
-  vectors, big-endian).
-- **The [manifest reference](../../../docs/yaml/README.md)** - your companion now
-  that you know the shape of the thing.
-
-## Current boundaries
-
-- The MUL extension shares pico32's R-type layout; a genuinely new encoding
-  shape would add a Schema too.
-- The generated SystemVerilog parameterizes structure from `count` / `latency`
-  / `pipelined` but doesn't synthesize hazard or pipeline-control logic - that
-  remains yours to build.
+- [`fp/`](fp/README.md) extends pico32 with floating-point registers.
+- [`sys/`](sys/README.md) extends it with control registers, traps, and interrupts.
+- [`npu-probe`](../../npu-probe/README.md) is an accelerator that doesn't run C.
+- The [manifest reference](../../../docs/yaml/README.md) describes every field.

@@ -1,77 +1,70 @@
 # Compiler roles and the coverage report
 
-## Why roles exist
+To compile C, LLVM must know which of your instructions adds, which one loads a word, and which one
+moves the stack pointer. A role records that: it is a tag, such as `alu_rr.add` or
+`frame.sp_adjust`, that ties a job to an instruction.
 
-To generate instruction selection, the compiler must know which of your
-instructions is "the add", "the 32-bit load", "the equality branch", "the
-stack-pointer adjustment". A **role** is that assignment: a tag like
-`alu_rr.add` or `frame.sp_adjust` binding a duty to an instruction.
+## How roles are assigned
 
 ```mermaid
 flowchart TB
-    L1["Layer 1 - infer from behavior<br/><i>rd = rs1 + rs2 becomes alu_rr.add</i>"] --> L2["Layer 2 - schema shape default<br/><i>roles: [branch]</i>"]
-    L2 --> L3["Layer 3 - instruction tag<br/><i>explicit; wins over both</i>"]
-    L3 --> R["role to opcode binding"]
+    L1["1. Behavior<br/><i>rd = rs1 + rs2 gives alu_rr.add</i>"] --> R["Role to instruction map"]
+    L2["2. Schema roles<br/><i>roles: [branch]</i>"] --> R
+    L3["3. Instruction roles<br/><i>roles: [const.hi]</i>"] --> R
 ```
 
-You almost never write them. Roles resolve in three layers, each refining the
-last:
+An instruction's roles come from three places, and it gets all of them:
 
-1. **Inference from behavior** - `rd = rs1 + rs2` *is* `alu_rr.add`;
-   `rd = mem32[rs1 + imm]` *is* `mem.load32`; `if rs1 == rs2: pc = …` *is*
-   `branch.eq`. This covers most of a typical ISA with zero annotations.
-2. **Schema-level shape defaults** - a schema can declare what its
-   instructions are, e.g. `compiler: { roles: [branch] }` on a branch format;
-   the specific condition still comes from each behavior.
-3. **Instruction-level tags** - explicit assignments for duties that can't be
-   inferred, because they're conventions rather than semantics.
+1. **Its behavior.** `rd = rs1 + rs2` gives `alu_rr.add`, `rd = mem32[rs1 + imm]` gives `mem.load32`,
+   and `if rs1 == rs2: pc = ...` gives `branch.eq`. Most roles come from here, and you write nothing.
+2. **Its schema.** A schema can name a general shape, such as `roles: [branch]`. The behavior still
+   decides which branch it is.
+3. **Its own tags.** You write these for jobs that the behavior doesn't show.
 
-Layer 3 in practice - the classic pair every `c-baremetal` ISA tags by hand:
+The third kind covers choices that only you can make. Nothing in `rd = rs1 + imm` says that this
+instruction should build large constants, so you say it:
 
 ```yaml
-# LUI: "this is how you set the top of a register"
+# LUI: sets the top half of constants and addresses
 compiler: { roles: [const.hi, global.hi] }
 
-# ADDI: "…and this is the low half, the SP adjuster, and the address low half"
+# ADDI: sets the low half, and moves the stack pointer
 compiler: { roles: [const.lo, global.lo, frame.sp_adjust] }
 ```
 
-Why by hand? Nothing in `rd = rs1 + imm` says "use me to build large
-constants" - that's a *convention* you're choosing, so you declare it.
+If two instructions claim the same role, the first one gets it and the report lists the conflict. To
+fix a conflict, remove one of the tags.
 
-## The role catalog
+## Roles
 
-| Role family | Members | Typically |
+| Family | Members | Source |
 |---|---|---|
-| `alu_rr.*` | `add sub and or xor shl srl sra` | inferred from `rd = rs1 OP rs2` |
-| `alu_ri.*` | `add and or xor shl srl sra` | inferred from `rd = rs1 OP imm` |
-| `mem.*` | `load8s load8u load16s load16u load32 store8 store16 store32` (widths follow your xlen) | inferred from `mem*[...]` behaviors |
-| `branch.*` | `eq ne lt ge ltu geu` | inferred from the branch condition |
-| `cmp.*` | `lt ltu lti ltui` | inferred from compare-into-0/1 behaviors (SLT-style) |
-| `control.*` | `jump call call_indirect ret` | `jump` inferred; `call`/`ret` tagged on your JAL/JALR equivalents |
-| `const.*` | `hi lo load` | **tagged** (convention) |
-| `global.*` | `hi lo` | **tagged** (address materialization) |
-| `frame.sp_adjust` | - | **tagged** on your add-immediate |
+| `alu_rr.*` | `add sub and or xor shl srl sra` | `rd = rs1 OP rs2` |
+| `alu_ri.*` | `add and or xor shl srl sra` | `rd = rs1 OP imm` |
+| `mem.*` | `load8s load8u load16s load16u load32 store8 store16 store32`, for a 32-bit ISA. The widths follow `xlen`. | `mem*[...]` |
+| `branch.*` | `eq ne lt ge ltu geu` | The branch condition |
+| `cmp.*` | `lt ltu lti ltui` | A comparison that writes 0 or 1 |
+| `control.*` | `jump call call_indirect ret` | The behavior gives `jump` and `call_indirect`. You tag `call` and `ret`. |
+| `const.*` | `hi lo load` | You tag them |
+| `global.*` | `hi lo` | You tag them. They build the addresses of globals. |
+| `frame.sp_adjust` | | You tag your add-immediate instruction |
 
-## Constant materialization - a worked contrast
+## How the compiler builds a constant
 
-How does the compiler put `0x12345678` in a register? It infers a strategy
-from your `const.*` tags plus the tagged instructions' *behaviors*:
+A value such as `0x12345678` doesn't fit in one 32-bit instruction. The backend chooses a method from
+the instructions that you tag:
 
-- **pico32** (the tutorial): `const.hi` on LUI, `const.lo` on ADDI. ADDI
-  **sign-extends** its immediate → strategy `hi_lo_add` (the high part
-  compensates for the sign).
-- A MIPS-style ISA with `const.hi` on LUI and `const.lo` on ORI: ORI
-  **zero-extends** → strategy `hi_lo_or` (no compensation).
-- An ISA with one full-width load-immediate tags it `const.load` →
-  `single_imm`.
+| You tag | Method | Why |
+|---|---|---|
+| `const.hi` on `LUI` and `const.lo` on `ADDI` | `hi_lo_add` | `ADDI` sign-extends, so the high part is adjusted to compensate |
+| `const.hi` on `LUI` and `const.lo` on `ORI` | `hi_lo_or` | `ORI` zero-extends, so no adjustment is needed |
+| `const.load` on an instruction with a full-width immediate | `single_imm` | One instruction is enough |
 
-Same tags, different generated code - derived from what your instructions
-actually do.
+pico32 uses the first method.
 
-## Reading COMPILER_COVERAGE.md
+## Read the coverage report
 
-Every `-t llvm` run writes one. The tutorial's pico32 report:
+Every `-t llvm` run writes `COMPILER_COVERAGE.md`. This is the report for part 3 of the tutorial:
 
 ```markdown
 # PICO32 compiler coverage
@@ -83,6 +76,7 @@ Profile: `c-baremetal`
 - **Const**: hi ✓  lo ✓  load ✗
 - **Memory**: load8s ✗  load8u ✗  load16s ✗  load16u ✗  load32 ✓  store8 ✗  store16 ✗  store32 ✓
 - **Branch**: eq ✓  ne ✓  lt ✓  ge ✗  ltu ✓  geu ✗
+- **Compare**: lt ✗  ltu ✗  lti ✗  ltui ✗
 - **Control**: jump ✓  call ✓  call_indirect ✓  ret ✓
 - **Frame**: sp_adjust ✓
 - **Global**: hi ✓  lo ✓
@@ -94,29 +88,22 @@ Profile: `c-baremetal`
 **STATUS: COMPILER-COMPLETE ✓** (profile `c-baremetal`)
 ```
 
-How to read it:
+- **The check marks** show which roles your ISA fills. A missing role isn't always a problem. pico32
+  has no AND instruction, so C code that uses `&` doesn't compile, but other code does.
+- **The status** depends only on what the [profile](README.md#target-profiles) requires. If something
+  is missing, the status line names it. A name such as `alias:sp` means that a register alias is
+  missing.
+- **Custom-lowered instructions** have behaviors that don't fit one selection pattern. They still run
+  in the simulator. The backend has its own code for some of them, such as `LUI` here. You can reach
+  the others through [intrinsics](../intrinsics/README.md).
 
-- **✓/✗ per role** - what the backend can select directly. A ✗ isn't
-  necessarily a problem: pico32 has no AND instruction, so C's `&` is simply
-  not selectable - fine until a program needs it.
-- **STATUS** - measured against the profile's *required* set, not every row.
-  `c-baremetal` requires the core (add/sub, word load/store, eq/ne plus
-  ordering comparisons, jump/ret, sp_adjust, a constant strategy, and the
-  `zero`/`ra`/`sp` aliases). Missing items are listed by name - including
-  `alias:sp`-style entries when register aliases are the gap.
-- **Custom-lowered instructions** - behaviors the pattern-matcher couldn't
-  turn into a selection pattern, with the reason. They still simulate; the
-  compiler handles some (like LUI here) through dedicated code paths
-  instead - that's why pico32 is COMPLETE despite the entry.
-
-## `--strict`
+## Fail the build when a role is missing
 
 ```sh
 isa-archive generate --isa my-isa/isa.yaml -t llvm -o build/llvm --strict
 ```
 
-Turns an INCOMPLETE report into a non-zero exit with the missing items in the
-error - make it your CI gate once your ISA first reaches COMPLETE:
+With `--strict`, an incomplete backend is an error:
 
 ```
 Error: MY_ISA: profile 'c-baremetal' is missing ['branch.ne', 'alias:sp'].
@@ -124,6 +111,9 @@ Tag instructions with compiler.roles, declare the missing register aliases,
 or set spec.compiler.profile to match the target...
 ```
 
-## Current boundaries
+Add this command to your CI after your ISA first reaches `COMPILER-COMPLETE`. An edit that removes a
+required role then fails the build.
 
-This project's boundaries are consolidated in one place - see [Limitations](../../limitations.md#compiler-roles-and-coverage).
+## Limitations
+
+See [the limits of role inference](../../limitations.md#compiler-roles-and-coverage).

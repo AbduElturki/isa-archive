@@ -3,7 +3,7 @@ kind: ISA
 metadata:
   name: pico32
   description: >
-    Tutorial ISA, part 2 — a real instruction set: ALU ops, loads and stores,
+    Tutorial ISA, part 2: a real instruction set: ALU ops, loads and stores,
     conditional branches, and jumps. Enough to write loops in assembly.
 spec:
   version: "0.2"

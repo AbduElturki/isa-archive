@@ -62,7 +62,7 @@ apiVersion: isa-archive/v1
 kind: Instruction
 metadata:
   name: JAL
-  description: Jump and link — PC-relative unconditional jump
+  description: "Jump and link: PC-relative unconditional jump"
 spec:
   schema: JType
   opcode: JAL_OP
@@ -76,7 +76,7 @@ apiVersion: isa-archive/v1
 kind: Instruction
 metadata:
   name: JALR
-  description: Jump and link register — register-indirect jump
+  description: "Jump and link register: register-indirect jump"
 spec:
   schema: ITypeJalr
   opcode: JALR_OP

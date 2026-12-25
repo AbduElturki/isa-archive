@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# 01_build_qemu.sh — Step 1: YAML → qemu-system-<isa>
+# 01_build_qemu.sh: Step 1: YAML → qemu-system-<isa>
 #
 # Generates a custom QEMU CPU target from the ISA YAML, clones QEMU, integrates
 # the generated files, and builds the simulator binary. Defaults to the part-4

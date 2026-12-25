@@ -17,7 +17,7 @@ typedef struct CPUArchState {
 {%- elif st.c_type %}
     {{ st.c_type }} {{ reg.name }}[{{ reg.count }}];   /* {{ reg.name }} ({{ reg.width }}-bit{{ " float" if reg.is_float else "" }}{{ ", stored as " ~ st.storage_bits ~ "-bit" if st.storage_bits != reg.width else "" }}) */
 {%- else %}
-    uint8_t {{ reg.name }}[{{ reg.count }}][{{ st.bytes }}];   /* {{ reg.name }} ({{ reg.width }}-bit, byte array — helper access only) */
+    uint8_t {{ reg.name }}[{{ reg.count }}][{{ st.bytes }}];   /* {{ reg.name }} ({{ reg.width }}-bit, byte array, helper access only) */
 {%- endif %}
 {%- for a in st.attrs %}
     {{ a.ctype }} {{ reg.name }}_{{ a.name }}[{{ reg.count }}];   /* {{ reg.name }}.{{ a.name }} attribute */

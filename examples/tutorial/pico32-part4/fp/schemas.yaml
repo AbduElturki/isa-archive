@@ -6,7 +6,7 @@ apiVersion: isa-archive/v1
 kind: Schema
 metadata:
   name: FRType
-  description: Float register-register — fd ← fs1 op fs2
+  description: "Float register-register: fd ← fs1 op fs2"
 spec:
   length: 32
   fields:
@@ -22,7 +22,7 @@ apiVersion: isa-archive/v1
 kind: Schema
 metadata:
   name: FLoadType
-  description: Float load — fd ← mem[rs1 + sext(imm12)]
+  description: "Float load: fd ← mem[rs1 + sext(imm12)]"
 spec:
   length: 32
   fields:
@@ -37,7 +37,7 @@ apiVersion: isa-archive/v1
 kind: Schema
 metadata:
   name: FStoreType
-  description: Float store — the 12-bit offset is split across two fields
+  description: "Float store: the 12-bit offset is split across two fields"
 spec:
   length: 32
   fields:

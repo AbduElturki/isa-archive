@@ -1,6 +1,7 @@
 # Installation
 
-isa-archive is a Python CLI managed with [uv](https://github.com/astral-sh/uv).
+ISA-Archive is a Python command-line tool. It needs Python 3.12 or later and
+[uv](https://github.com/astral-sh/uv), which can download Python for you.
 
 ```sh
 git clone https://github.com/abduelturki/isa-archive.git
@@ -8,10 +9,9 @@ cd isa-archive
 uv run isa-archive --help
 ```
 
-`uv run` resolves and installs the dependencies on first use - there is no
-separate install step. Python 3.12+ is required (uv fetches it if needed).
+The first `uv run` installs the dependencies.
 
-Verify:
+To check the installation, validate a bundled example:
 
 ```sh
 $ uv run isa-archive parse examples/tutorial/pico32-part4/isa.yaml
@@ -19,23 +19,21 @@ Validated examples/tutorial/pico32-part4/isa.yaml
   [pico32]  pico32 v0.4  xlen=32  8 schemas  13 instructions  0 operands  0 CSRs
 ```
 
-> Throughout these docs, commands are written as `isa-archive …`. If you
-> haven't installed the package into your environment, prefix them with
-> `uv run` (from the repository root) - the behavior is identical.
+> These docs write commands as `isa-archive ...`. If the package isn't installed in your
+> environment, run them from the repository root as `uv run isa-archive ...`.
 
-## What you'll need later (optional now)
+## Optional tools
 
-Generating YAML into source code needs nothing beyond the above. Two paths in
-the [tutorial](../../examples/tutorial/README.md) additionally **build real toolchains**
-from the generated output, which needs the usual native build tools:
+You can generate source code with the installation above. Some outputs need more:
 
-| For | Tools | One-time cost |
+| To | Install | Cost |
 |---|---|---|
-| Building the QEMU simulator | `git`, `meson`, `ninja` | ~15 min build, ~2 GB disk |
-| Building the LLVM compiler | `git`, `cmake`, `ninja` | ~40–60 min build, ~25 GB disk |
+| Build the QEMU simulator | `git`, `meson`, `ninja` | About 15 minutes and 2 GB of disk |
+| Build the LLVM compiler | `git`, `cmake`, `ninja` | About 40 to 60 minutes and 25 GB of disk |
+| Generate PDF manuals | The `pdf` extra: `uv sync --extra pdf` | WeasyPrint and its native libraries |
+| Use `--clang-format` | `clang-format` | |
 
-On macOS: `brew install meson ninja cmake`. On Debian/Ubuntu:
+On macOS, run `brew install meson ninja cmake`. On Debian or Ubuntu, run
 `apt install meson ninja-build cmake build-essential`.
 
-You can install these when the tutorial asks for them - everything up to
-"build the simulator" works without them.
+You don't need the build tools until the [tutorial](../../examples/tutorial/README.md) asks for them.

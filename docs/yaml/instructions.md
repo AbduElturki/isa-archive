@@ -1,4 +1,6 @@
-# Instruction - one operation
+# Instruction
+
+An `Instruction` manifest describes one operation:
 
 ```yaml
 apiVersion: isa-archive/v1
@@ -19,9 +21,18 @@ spec:
   compiler: { roles: [...] }            # optional role tags
 ```
 
-## The minimum viable instruction
+| Field | Required | Meaning |
+|---|---|---|
+| `schema` | Yes | The [Schema](schemas.md) that lays out the bits |
+| `opcode` | Yes | An integer, or the name of a `Constant` |
+| `behavior` | Yes | What the instruction does, in the [behavior language](behavior.md) |
+| Any `constant` field of the schema | Yes | The fixed value of that field |
+| `description` | No | The semantics, in your own words |
+| `exec_type` | No | A tag that assigns the instruction to a hardware block |
+| `constraints` | No | Checks on the operands, as in a [schema](schemas.md#constraints) |
+| `compiler.roles` | No | Tags for the LLVM backend |
 
-Three keys: `schema`, `opcode`, `behavior`.
+The smallest instruction needs a schema, an opcode, a behavior, and a value for each constant field:
 
 ```yaml
 spec:
@@ -32,39 +43,30 @@ spec:
   behavior: "rd = rs1 + rs2"
 ```
 
-## Filling constant fields
+## Constant fields
 
-Any key in `spec:` that isn't a known keyword is taken as a **constant-field
-fill**: `funct3: 0` sets the schema's `funct3` field. Values can be:
+If a key in `spec:` isn't in the table above, it sets a field of the schema. `funct3: 0` sets the
+`funct3` field. The value can be:
 
-- an integer literal: `funct3: 2`
-- a `Constant` name: `opcode: STORE`
-- an `Enum` member: `funct3: F3_BRANCH.BEQ` (when the field is typed
-  `enum.F3_BRANCH`)
+- an integer, such as `funct3: 2`
+- the name of a `Constant`, such as `opcode: STORE`
+- an `Enum` member, such as `funct3: F3_BRANCH.BEQ`
 
-Every `constant`-role field in the schema must be filled; the loader rejects
-two instructions whose fixed fields collide (they'd be undecodable).
-
-## `behavior`
-
-What the instruction does, in the [behavior DSL](behavior.md). Field names
-from the schema are the variables. This single definition drives the
-simulator, the compiler's instruction selection, the hardware model, and the
-manual.
+You must set every field whose role is `constant`. If two instructions have the same fixed bits, a
+decoder couldn't tell them apart, so the loader rejects them.
 
 ## `exec_type`
 
-A free-form tag (e.g. `alu_int`, `mem_load`, `alu_branch`) connecting the
-instruction to [uArch](uarch.md) functional blocks: a block that
-`handles: [alu_int]` executes every instruction tagged `alu_int`. Only the
-Verilog generator consumes it - omit it until you generate hardware.
+This tag connects an instruction to a [uArch](uarch.md) block. A block with `handles: [alu_int]`
+implements every instruction tagged `alu_int`. You choose the names, with one exception. In the
+[standalone assembler](../targets/assembler/README.md#operands), a tag that contains `mem_load` or
+`mem_store` changes the instruction's operands to the `offset(base)` form.
 
 ## `compiler.roles`
 
-Instruction-level role tags, the most specific layer of the
-[role system](../targets/compiler/roles-and-coverage.md). You rarely need them - most
-roles are inferred from the behavior. The classic exceptions (constant
-materialization, stack adjustment) look like:
+Roles tell the LLVM backend what an instruction is for. ISA-Archive infers most of them from the
+behavior. You tag the ones that are a matter of convention, such as which instructions build
+constants and move the stack pointer:
 
 ```yaml
 # on LUI
@@ -73,12 +75,13 @@ compiler: { roles: [const.hi, global.hi] }
 compiler: { roles: [const.lo, global.lo, frame.sp_adjust] }
 ```
 
+See [roles and coverage](../targets/compiler/roles-and-coverage.md) for the full list.
+
 ## `description`
 
-Free text. `metadata.description` is the one-liner; `spec.description` is the
-semantics line. Both flow into `-t docs` reference manuals and into comments
-in generated code.
+`metadata.description` is a one-line summary. `spec.description` states the semantics. The
+generated QEMU code uses it in comments. The generated manual shows the behavior instead.
 
-## Current boundaries
+## Limitations
 
-This project's boundaries are consolidated in one place - see [Limitations](../limitations.md#behavior-dsl).
+See [the limits on instruction encodings](../limitations.md#instruction-encodings).

@@ -1,9 +1,7 @@
-# The behavior DSL
+# The behavior language
 
-Every instruction's semantics are one `behavior:` string in a small,
-Python-syntax language. One definition drives all the generators: the QEMU
-simulator, the LLVM compiler's instruction selection, the SystemVerilog
-model, and the reference manual.
+The `behavior:` field says what an instruction does. It uses a small subset of Python syntax. The
+simulator, the compiler, the SystemVerilog, and the manual are all generated from it.
 
 ```mermaid
 flowchart LR
@@ -18,10 +16,10 @@ flowchart LR
 
 | Name | Refers to |
 |---|---|
-| schema field names (`rd`, `rs1`, `imm`, …) | registers (for `register`-role fields) or values (immediates) |
-| `pc` | the program counter - assigning it makes the instruction a branch/jump |
-| `csr.<name>` (and `csr.<name>.<field>`) | a control/status register declared in `state.csrs` - readable and writable |
-| any new name | a temporary, its width inferred from what you assign it |
+| A schema field, such as `rd`, `rs1`, or `imm` | A register if the field's role is `register`, or a value if it is `immediate` |
+| `pc` | The program counter. If you assign it, the instruction is a branch or a jump. |
+| `csr.<name>` and `csr.<name>.<field>` | A control register declared in `state.csrs`. You can read it and write it. |
+| Any new name | A temporary. Its width comes from the value that you assign. |
 
 ## Operators
 
@@ -30,25 +28,24 @@ flowchart LR
 | Arithmetic | `+  -  *  /  %` |
 | Bitwise | `&  \|  ^  ~  <<  >>` |
 | Comparison | `==  !=  <  <=  >  >=` |
-| Boolean (in conditions) | `and  or` |
+| Boolean, in conditions | `and  or` |
 
-Two rules with teeth:
+Shifts and comparisons are unsigned unless you say otherwise:
 
-- `>>` is a **logical** shift. For an arithmetic (sign-preserving) shift,
-  mark the value signed: `rd = signed(rs1) >> rs2[0:5]`.
-- Comparisons are **unsigned** unless an operand is wrapped:
-  `if signed(rs1) < signed(rs2): …` is the signed compare.
+- `>>` fills with zeros. To keep the sign, mark the value as signed: `rd = signed(rs1) >> rs2[0:5]`.
+- `<`, `<=`, `>`, and `>=` compare unsigned values. For a signed comparison, wrap both sides:
+  `if signed(rs1) < signed(rs2): ...`.
 
 ## Built-ins
 
-| Builtin | Meaning |
+| Built-in | Meaning |
 |---|---|
-| `sext(x, n)` | sign-extend the low `n` bits of `x` to the destination's width |
-| `zext(x)` | zero-extend `x` to the destination's width |
-| `signed(x)` | reinterpret as signed (changes `>>` and comparisons) |
-| `mem8[a]` `mem16[a]` `mem32[a]` `mem64[a]` | memory access of that width - read on the right of `=`, write on the left |
-| `range(n)` | loop bound, see control flow |
-| `SomeOperand(a, b)` | construct an [Operand](types.md) value |
+| `sext(x, n)` | Sign-extends the low `n` bits of `x` to the width of the destination |
+| `zext(x)` | Zero-extends `x` to the width of the destination |
+| `signed(x)` | Treats `x` as signed in a shift or a comparison |
+| `mem8[a]`, `mem16[a]`, `mem32[a]`, `mem64[a]` | Reads memory on the right of `=`, and writes memory on the left |
+| `range(n)` | Sets how many times a `for` loop runs |
+| `SomeOperand(a, b)` | Builds an [Operand](types.md) value |
 
 ## Memory
 
@@ -58,9 +55,8 @@ behavior: "rd = sext(mem8[rs1 + imm], 8)"    # sign-extending byte load
 behavior: "mem16[rs1 + imm] = rs2[0:16]"     # halfword store
 ```
 
-Address expressions can be `base + immediate`, `base + register`, or a bare
-register. The value width must match the access width - a 32-bit value into
-`mem16[...]` is a generation error.
+An address can be a register, a register plus an immediate, or a register plus a register. The value
+that you store must match the access width. You can't store a 32-bit value into `mem16[...]`.
 
 ## Bit slices and concatenation
 
@@ -69,9 +65,10 @@ behavior: "rd = rs1[16:32]"               # bits 16..31 (end-exclusive)
 behavior: "rd = {rs2[0:16], rs1[0:16]}"   # concatenation, first item = MSBs
 ```
 
-`{a, b, c}` builds a wider value left-to-right from most- to
-least-significant; literal bits are allowed (`{imm, 0}` appends a zero bit).
-This is how [split immediates](schemas.md#split-immediates) are reassembled:
+A slice `x[lo:hi]` includes bit `lo` and excludes bit `hi`.
+
+`{a, b, c}` joins values, with the most significant first. You can include literal bits: `{imm, 0}`
+appends a zero. Use this form to reassemble a [split immediate](schemas.md#split-immediates):
 
 ```yaml
 behavior: |
@@ -95,17 +92,12 @@ behavior: |
       acc = acc + mem8[rs1 + i]
 ```
 
-`if`/`elif`/`else` and `for … in range(...)` only. No `while`, no in-line function
-definitions, no recursion - anything else is a generation-time error naming
-the instruction.
+The language has `if`, `elif`, `else`, and `for ... in range(...)`. It has no `while`, and you can't
+define a function inside a behavior. Any other statement is an error that names the instruction.
 
-## Reusable functions (`kind: BehaviorFunc`)
+## Reusable functions
 
-Common semantics can be factored into a named, typed function declared once and
-called from any instruction's behavior. Each arg has a `type` (a scalar like
-`i32`/`f32`, a [`ScalarType`](types.md), or an [`Operand`](types.md)); it's
-read-only by default or `editable: true` for an out/inout parameter. The body is
-this same DSL and may `return` a value (declare `returns:`) or nothing:
+If several instructions share a calculation, put it in a `BehaviorFunc` manifest:
 
 ```yaml
 kind: BehaviorFunc
@@ -127,30 +119,35 @@ behavior: "rd = clamp(rs1, 0, 15)"     # value used as the whole right-hand side
 behavior: "zero_reg(rd)"               # a void function, called as a statement
 ```
 
-Calls are **inlined** before any backend runs, so a BehaviorFunc works in every
-target with no runtime call. A read-only scalar arg is pass-by-value (the body may
-reassign it locally without affecting the caller); an `editable` arg must be passed
-an lvalue (a register, `reg.attr`, or `vd[i]`) and writes reflect back. Rules:
-exactly one tail `return` for a value function; a call must be the whole
-right-hand side of an assignment or a bare statement (`f(a) + 1` is rejected);
-recursion is not allowed; and calling a value-returning function without using its
-result logs a warning.
+Each argument has a `type`: a scalar such as `i32` or `f32`, a [`ScalarType`](types.md), or an
+[`Operand`](types.md). Calls are expanded inline before generation, so they work in every target.
 
-## Width discipline
+- **Read-only arguments** are the default. If the body assigns to a read-only scalar, the caller's
+  value doesn't change.
+- **Editable arguments** have `editable: true`. The caller must pass something assignable: a
+  register, `reg.attr`, or `vd[i]`. Writes reach the caller.
 
-Every expression has a known bit width, and assignments are checked:
+These rules apply to functions:
+
+- A function with `returns:` has exactly one `return`, as its last statement.
+- A call must be the whole right-hand side of an assignment, or a statement on its own.
+  `f(a) + 1` is rejected.
+- A function can call another function, but it can't call itself, directly or indirectly.
+- If you call a function that returns a value and ignore the result, you get a warning.
+
+## Bit widths
+
+Every expression has a known width, and the loader checks each assignment:
 
 ```
 Width mismatch: 'rd' is 32 bits but 'rs1_wide' evaluates to 64 bits
 ```
 
-Fix with a slice (`rs1_wide[0:32]`) or an extension (`sext`/`zext`). A
-top-level `sext(...)`/`zext(...)` adapts to whatever it's assigned into, so
-extending into a wider register does the right thing.
+To fix this error, take a slice (`rs1_wide[0:32]`) or extend the narrower side with `sext` or `zext`.
 
-## Cookbook
+## Common instructions
 
-Real lines from the bundled examples, annotated:
+These lines come from the bundled examples:
 
 ```yaml
 behavior: "rd = rs1 + rs2"                       # register ALU op
@@ -177,8 +174,8 @@ behavior: |                                      # struct operand
 
 ## CSRs and traps
 
-Control/status registers declared in [`state.csrs`](isa.md) are read and written
-through the `csr` namespace; field access reads or read-modify-writes just those bits:
+Read and write the control registers in [`state.csrs`](isa.md#statecsrs) through `csr`. If you write
+one field, the other bits keep their values:
 
 ```yaml
 behavior: "rd = csr.mcause"              # read a whole CSR
@@ -187,29 +184,28 @@ behavior: "rd = zext(csr.mstatus.mie)"   # read one field (zext to the dest widt
 behavior: "csr.mstatus.mie = 0"          # write one field (the rest is preserved)
 ```
 
-Two primitives express taking and returning from a trap. They use the ISA's
-[`trap:` block](isa.md) to know which CSRs hold the vector, saved PC, and cause:
+Two statements enter a trap and return from it. The ISA's [`trap:` block](isa.md#trap) names the CSRs
+that they use:
 
 ```yaml
 behavior: "trap(ecall_m)"     # save pc→epc, set cause, jump to the trap vector
 behavior: "trap_return()"     # restore pc from epc (an mret)
 ```
 
-`trap(<cause>)` takes an integer or a name declared in `trap.causes`. These lower
-to the QEMU simulator; the LLVM/SystemVerilog targets treat the instruction as
-custom (CSR/system instructions aren't compiler-selected - you reach them via
-inline assembly or intrinsics). The bundled
-[`pico32-part4/sys`](../../examples/tutorial/pico32-part4/sys/) ISA wires up
-`ecall`, `mret`, and CSR access this way.
+The argument of `trap()` is an integer or a name from `trap.causes`.
 
-## What the compiler sees
+Only the QEMU target implements CSR access and traps. The LLVM backend doesn't select these
+instructions, so C code reaches them through inline assembly. The SystemVerilog output contains a
+placeholder comment instead. For a working example, see
+[`pico32-part4/sys`](../../examples/tutorial/pico32-part4/sys/README.md).
 
-The LLVM generator pattern-matches these shapes to build instruction
-selection automatically - that's the role-inference layer described in
-[compiler roles & coverage](../targets/compiler/roles-and-coverage.md). A behavior
-too unusual to match still simulates perfectly; the compiler lists it as
-custom-lowered in `COMPILER_COVERAGE.md` with the reason.
+## What the compiler recognizes
 
-## Current boundaries
+The LLVM generator matches common behavior shapes to build instruction selection. If it doesn't
+recognize a behavior, the instruction still runs in the simulator, and `COMPILER_COVERAGE.md` lists
+it as custom-lowered with the reason. See
+[roles and coverage](../targets/compiler/roles-and-coverage.md).
 
-This project's boundaries are consolidated in one place - see [Limitations](../limitations.md#behavior-dsl).
+## Limitations
+
+See [what the behavior language can't express](../limitations.md#behavior-language).

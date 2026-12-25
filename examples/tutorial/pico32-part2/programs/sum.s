@@ -1,4 +1,4 @@
-# sum.s — store five words to RAM, load them back, sum them, check the answer.
+# sum.s: store five words to RAM, load them back, sum them, check the answer.
 # Demonstrates SW/LW round-trips, a counted loop, and BEQ.
 
 .text

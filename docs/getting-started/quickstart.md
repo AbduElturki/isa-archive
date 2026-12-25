@@ -1,9 +1,9 @@
-# Quickstart - five minutes, no builds
+# Quickstart
 
-Everything here runs instantly: no QEMU build, no LLVM build. We'll use the
-bundled pico32 example as the guinea pig, then scaffold an ISA of your own.
+You'll validate an ISA, generate a manual and an assembler for it, and then create your own. You
+don't need to build QEMU or LLVM. Run the commands from the repository root.
 
-## 1. Validate a real ISA
+## 1. Validate an ISA
 
 ```sh
 $ isa-archive parse examples/tutorial/pico32-part4/isa.yaml
@@ -11,64 +11,56 @@ Validated examples/tutorial/pico32-part4/isa.yaml
   [pico32]  pico32 v0.4  xlen=32  8 schemas  13 instructions  0 operands  0 CSRs
 ```
 
-The loader checks everything before any generator runs: bit-field bounds and
-overlaps, register-field widths, duplicate encodings, unknown keys. A typo is
-an error, not a silent default:
+The loader checks field positions, register widths, duplicate encodings, and unknown keys. If you
+misspell a key, you get an error that names it:
 
 ```sh
 $ isa-archive parse bad.yaml
 Error: 1 validation error for ISA
 spec.byte_oder
-  Extra inputs are not permitted [type=extra_forbidden, ...]
+  Extra inputs are not permitted [type=extra_forbidden, input_value='big', input_type=str]
 ```
 
-## 2. Generate a reference manual
+## 2. Generate a manual
 
 ```sh
-$ isa-archive generate --isa examples/tutorial/pico32-part4/isa.yaml -t docs -f html -o build/manual
-$ open build/manual/pico32_reference.html
+isa-archive generate --isa examples/tutorial/pico32-part4/isa.yaml -t docs -f html -o build/manual
 ```
 
-A browsable instruction reference - encodings, fields, behaviors, CSRs - straight
-from the YAML.
+Open `build/manual/pico32_reference.html` in a browser. You'll see the encoding, fields, and behavior
+of each instruction.
 
-## 3. Generate an assembler and assemble a program
+## 3. Assemble a program
+
+Generate the assembler and write a two-instruction program:
 
 ```sh
 $ isa-archive generate --isa examples/tutorial/pico32-part4/isa.yaml -t asm -o build/asm
-$ cat > tiny.s <<'EOF'
+$ cat > tiny.s <<'EOS'
 .text
     addi a0, zero, 42
     add  a1, a0, a0
-EOF
+EOS
 $ python3 build/asm/pico32_asm.py tiny.s -o tiny.bin
 Written 8 bytes → tiny.bin
 $ xxd tiny.bin
 00000000: 1305 a002 b305 a500                      ........
 ```
 
-A self-contained assembler that knows your mnemonics, register names, ABI
-aliases, and encodings - generated, not written.
+The assembler got its mnemonics, register names, and encodings from the YAML.
 
-## 4. Scaffold your own ISA
+## 4. Create your own ISA
 
 ```sh
-$ isa-archive init my-isa --xlen 32 --output-dir .
-Created my-isa/ with 3 files.
-
-  isa.yaml          - ISA root (xlen=32, 32 GPRs)
-  layouts.yaml      - RType instruction schema
-  instructions.yaml - ADD instruction
-
-$ isa-archive parse my-isa/isa.yaml
+isa-archive init my-isa --xlen 32 --output-dir .
+isa-archive parse my-isa/isa.yaml
 ```
 
-Three small files, fully valid, every generator works on them.
+You now have three files with one `ADD` instruction, and `parse` reports `1 schemas  1 instructions`.
 
-## Where next
+## Next steps
 
-- **Build a complete ISA, run programs on it, compile C for it** → the
-  [pico32 tutorial](../../examples/tutorial/README.md). It starts exactly where
-  step 4 left off.
-- **Understand the moving parts first** → [Concepts](concepts.md).
-- **Look up YAML fields as you go** → the [manifest reference](../yaml/README.md).
+- To turn that project into a CPU that runs C, follow the
+  [pico32 tutorial](../../examples/tutorial/README.md).
+- To learn how the manifests fit together, read [Concepts](concepts.md).
+- To look up a field, use the [manifest reference](../yaml/README.md).

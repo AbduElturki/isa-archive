@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# common.sh — shared config + helpers for the pico32 build/run convenience
+# common.sh: shared config + helpers for the pico32 build/run convenience
 # scripts. These automate exactly what the tutorial does by hand (docs in
 # examples/tutorial/pico32-part*/README.md); the inline commands there remain
 # the canonical reference.

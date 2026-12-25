@@ -1,7 +1,7 @@
 ENTRY(_start)
 
 SECTIONS {
-  . = 0x80000000;            /* machine.ram_base — execution starts here */
+  . = 0x80000000;            /* machine.ram_base: execution starts here */
 
   .text : {
     *(.text.start)           /* _start first, at the reset vector */

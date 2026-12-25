@@ -1,26 +1,22 @@
-# Part 3 - Compiling C
+# Part 3: Compile C
 
-No new instructions this part. The thirteen we have are enough - what's
-missing is *meaning*: which registers hold arguments, which instruction
-adjusts the stack, how to build a constant. We declare that, generate an LLVM
-backend, build it once, and compile real C.
+In this part, you generate a `clang` for pico32 and use it to compile a C program. You don't add any
+instructions. You tell the compiler how to use the ones you have.
 
-The finished files are in this directory.
+This directory has the finished files.
 
-## What a C compiler needs from an ISA
+## What the compiler needs to know
 
-The checklist (this is the `c-baremetal` contract - [details](../../../docs/targets/compiler/README.md#what-complete-means-target-profiles)):
+- **Register names:** which registers hold arguments, return values, and the stack pointer
+- **Roles:** which instruction adds, loads a word, or moves the stack pointer
+- **An object format:** how to label its output, so that a linker accepts it
 
-1. **ABI names** - `zero`, `ra`, `sp`, argument and saved registers.
-2. **Roles** - which instruction is the add, the word load, the stack
-   adjuster, the constant builder. Mostly inferred; a few declared.
-3. **An object-format identity** - what the ELF files claim to be, so a
-   linker will touch them.
+[Target profiles](../../../docs/targets/compiler/README.md#target-profiles) has the full list for C.
 
 ## 1. Name the registers
 
-In `isa.yaml`, give the register file its ABI aliases - and add the profile
-declaration while we're here:
+In `isa.yaml`, change `version` to `"0.3"`. Then add the target profile, the register aliases, and the
+calling convention:
 
 ```yaml
 spec:
@@ -56,40 +52,40 @@ spec:
     frame_pointer: s0
 ```
 
-Aliases are never invented for you - no `sp` alias, no stack, and the
-coverage report would say `missing: alias:sp`. Side benefit: the QEMU board
-now pre-loads `sp` with the top of RAM at reset, so C can run without
-assembly startup code.
+The generated QEMU board also uses the `sp` alias. It sets that register to the top of memory at reset,
+so a C program starts with a working stack. Rebuild the simulator now to get this change:
+
+```sh
+isa-archive generate --isa pico32/isa.yaml -t qemu -o build/qemu-gen
+bash build/qemu-gen/patch_qemu.sh qemu-src
+ninja -C qemu-build
+```
 
 ## 2. Tag the roles
 
-Most roles the generator **infers from behaviors** you already wrote:
-`rd = rs1 + rs2` is the add, `mem32[...]` loads, the branch conditions fall
-out of the `if`s, `JAL`/`JALR` are the jumps. Three conventions can't be
-inferred, because they're choices, not semantics:
+ISA-Archive infers most roles from your behaviors. `rd = rs1 + rs2` is an add, and `mem32[...]` is a
+load or a store. Some jobs are your choice, so you tag them:
 
 ```yaml
-# LUI - "use me for the top half of constants and addresses"
+# LUI: sets the top half of constants and addresses
   compiler:
     roles: [const.hi, global.hi]
 
-# ADDI - "…and me for the low half, and for stack adjustment"
+# ADDI: sets the low half, and moves the stack pointer
   compiler:
     roles: [const.lo, global.lo, frame.sp_adjust]
 
-# JAL / JALR - calling convention duties
+# JAL and JALR: function calls and returns
   compiler:
     roles: [control.jump, control.call]          # on JAL
   compiler:
     roles: [control.call_indirect, control.ret]  # on JALR
 ```
 
-Remember part 1's `hello.s` building `0x5555` with `LUI`+`ADDI`? You just
-taught the compiler that exact idiom - from ADDI's sign-extending behavior it
-infers the `hi_lo_add` materialization strategy
-([how that works](../../../docs/targets/compiler/roles-and-coverage.md#constant-materialization--a-worked-contrast)).
+In part 1, you built `0x5555` with `LUI` and `ADDI`. These tags tell the compiler to do the same. See
+[how the compiler builds a constant](../../../docs/targets/compiler/roles-and-coverage.md#how-the-compiler-builds-a-constant).
 
-## 3. Declare the object format
+## 3. Set the object format
 
 ```yaml
 spec:
@@ -98,19 +94,18 @@ spec:
   nop_encoding: "00000013"    # our NOP: ADDI r0, r0, 0
 ```
 
-This cashes in [the decision from the overview](../README.md#one-design-decision-made-up-front):
-pico32's field placements match RISC-V's, so we borrow its triple and
-relocations, and stock LLD links our programs. The mnemonics, opcode values,
-and register names in those object files are still entirely pico32.
+pico32 uses RISC-V's field positions, so it can use RISC-V's label and linker. The
+[tutorial overview](../README.md#why-pico32-borrows-risc-vs-field-positions) explains why.
 
-## 4. Generate - and read your scorecard
+## 4. Generate the backend
 
 ```sh
 $ isa-archive generate --isa pico32/isa.yaml -t llvm -o build/llvm-gen --strict
 PICO32: compiler backend COMPILER-COMPLETE for profile 'c-baremetal' (strategy=hi_lo_add)
+Generated LLVM target (build/llvm-gen)
 ```
 
-Open `build/llvm-gen/llvm/lib/Target/PICO32/COMPILER_COVERAGE.md`:
+Open `build/llvm-gen/llvm/lib/Target/PICO32/COMPILER_COVERAGE.md`. These are some of its lines:
 
 ```markdown
 - **ALU rr**: add ✓  sub ✓  and ✗  or ✓  xor ✗  shl ✗  srl ✗  sra ✗
@@ -123,13 +118,14 @@ Open `build/llvm-gen/llvm/lib/Target/PICO32/COMPILER_COVERAGE.md`:
 **STATUS: COMPILER-COMPLETE ✓** (profile `c-baremetal`)
 ```
 
-The ✗s are accurate: pico32 has no AND, no shifts, no byte loads. COMPLETE
-means the *required* core is there; C that needs the missing ops is
-constrained accordingly (see boundaries below). `--strict` makes this a hard
-gate - wire it into CI and an ISA edit can never silently break the
-compiler. ([Reading the report in full.](../../../docs/targets/compiler/roles-and-coverage.md))
+The crosses are correct: pico32 has no AND, no shifts, and no byte loads. The backend is complete
+because it has everything that the profile requires. With `--strict`, the command fails if something
+required is missing. To read the whole report, see
+[Read the coverage report](../../../docs/targets/compiler/roles-and-coverage.md#read-the-coverage-report).
 
-## 5. Build LLVM (one time, ~40–60 min)
+## 5. Build LLVM
+
+This takes 40 to 60 minutes and about 25 GB of disk. You do it once:
 
 ```sh
 git clone --depth=1 --branch llvmorg-18.1.8 \
@@ -144,14 +140,18 @@ cmake -S llvm-src/llvm -B llvm-build -G Ninja \
 ninja -C llvm-build clang llc lld
 ```
 
-Long coffee. ([`../scripts/02_build_llvm.sh`](../scripts/02_build_llvm.sh) is
-the scripted equivalent.) The result is a clang whose **only** backend is pico32.
+You can also run [`../scripts/02_build_llvm.sh`](../scripts/02_build_llvm.sh), which does the same for
+the finished pico32.
 
-## 6. Compile and run
+## 6. Compile and run a program
 
-This directory's `programs/` has a minimal bare-metal trio, commented:
-`start.c` (calls `main`, exits through the power switch), `fib.c` (computes
-fib(10), prints it on the UART), `link.ld` (puts `.text` at `ram_base`).
+Copy the `programs/` directory from here into your `pico32/`. It has three files:
+
+- `start.c` calls `main`, then powers off.
+- `fib.c` computes the tenth Fibonacci number and prints it.
+- `link.ld` puts the code at the start of memory.
+
+Compile them, and run the result on the simulator that you rebuilt in step 1:
 
 ```sh
 $ llvm-build/bin/clang --target=riscv32-unknown-elf -march=rv32i -mabi=ilp32 \
@@ -166,10 +166,9 @@ $ echo $?
 0
 ```
 
-C source → your compiler → your linker → your simulator → correct answer.
-Look at what the compiler actually wrote - `clang -S` shows pure pico32, your
-thirteen instructions and `r`-registers doing register allocation, loops, and
-calling convention:
+Your compiler and your simulator were generated from the same YAML, and they agree on the answer.
+
+To see what the compiler wrote, add `-S`. It uses only your instructions and registers:
 
 ```asm
 fib:
@@ -185,26 +184,17 @@ fib:
 	jalr	r0, r1, 0
 ```
 
-## Current boundaries (of this compiler)
+## What this compiler can't do yet
 
-- **The C you compile is bounded by your ISA.** pico32 deliberately has a
-  small instruction set, and the compiler can only build C from instructions
-  you gave it. Multiply/divide (`*`, `/`) become compiler-runtime calls
-  (`__mulsi3`) - a clear *link* error under `-nostdlib` until Part 4 adds
-  `MUL`. Bitwise AND and shifts have no pico32 instruction, so C that needs
-  them (including patterns the optimizer rewrites *into* a shift, like the
-  signed `x < 0` sign-test) won't compile. This directory's `fib.c` deliberately
-  sticks to what the ISA can do.
-- **Comparisons as values do work** - `int flag = (a < b);` and the other
-  nine comparison forms compile, even though pico32 has no set-less-than
-  instruction: the backend builds the 0/1 result with the same conditional
-  branches it uses for control flow. (An ISA *with* a set-less-than
-  instruction uses that directly instead.)
-- Byte/halfword memory access is synthesized from word accesses (pico32 has
-  no `LB`/`SB`) - correct, just not compact.
-- `-march=rv32i -mabi=ilp32` configure clang's *driver* for the borrowed
-  triple; code generation is entirely your backend.
-- The full linking story and the LLVM version pin:
-  [the compiler build guide](../../../docs/targets/compiler/build-and-use.md).
+- **Multiply and divide.** `*` and `/` become calls to library functions such as `__mulsi3`. This build
+  has no such library, so linking fails. You add a multiply in part 4.
+- **AND and shifts.** pico32 has no instructions for them, so C that needs them doesn't compile. The
+  optimizer can also introduce a shift, for example for `x < 0` on a signed value.
 
-[**Part 4: growing the ISA →**](../pico32-part4/README.md)
+These features work even though pico32 has no matching instruction:
+
+- **Comparisons as values**, such as `int flag = (a < b);`. The backend uses branches.
+- **Byte and halfword access.** The backend uses word loads and stores, which takes more
+  instructions.
+
+Next: [Part 4, Extend the ISA](../pico32-part4/README.md)

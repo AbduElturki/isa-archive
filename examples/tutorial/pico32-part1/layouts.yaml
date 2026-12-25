@@ -2,14 +2,14 @@
 #
 # Field placements follow the RISC-V convention (opcode in bits 0-6, rd in
 # 7-11, rs1 in 15-19, rs2 in 20-24). Keeping these placements is what lets
-# part 3 of the tutorial link C programs with a stock linker — see the
+# part 3 of the tutorial link C programs with a stock linker. See the
 # tutorial for the full story. Everything else about pico32 is ours.
 
 apiVersion: isa-archive/v1
 kind: Schema
 metadata:
   name: RType
-  description: Register-register — rd ← rs1 op rs2
+  description: "Register-register: rd ← rs1 op rs2"
 spec:
   length: 32
   fields:
@@ -25,7 +25,7 @@ apiVersion: isa-archive/v1
 kind: Schema
 metadata:
   name: ITypeALU
-  description: Register-immediate — rd ← rs1 op sext(imm12)
+  description: "Register-immediate: rd ← rs1 op sext(imm12)"
 spec:
   length: 32
   fields:
@@ -40,7 +40,7 @@ apiVersion: isa-archive/v1
 kind: Schema
 metadata:
   name: UType
-  description: Upper immediate — 20 bits destined for the top of a register
+  description: "Upper immediate: 20 bits destined for the top of a register"
 spec:
   length: 32
   fields:
@@ -53,7 +53,7 @@ apiVersion: isa-archive/v1
 kind: Schema
 metadata:
   name: SType
-  description: Store — the 12-bit offset is split across two fields
+  description: "Store: the 12-bit offset is split across two fields"
 spec:
   length: 32
   fields:

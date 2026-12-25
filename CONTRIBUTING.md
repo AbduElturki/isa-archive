@@ -1,82 +1,50 @@
 # Contributing to ISA-Archive
 
-Welcome to **ISA-Archive**! This project is a single-source-of-truth generator for processor
-architectures. Please follow these guidelines so the codebase stays robust and logically sound.
+If the code is new to you, read [the architecture page](docs/development/architecture.md) first.
+[Extending the tool](docs/development/extending.md) then shows which files to touch to add a target,
+a manifest kind, a behavior construct, or a backend.
 
-> **New to the internals?** Start with the [developer docs](docs/development/README.md):
-> the [architecture](docs/development/architecture.md) (how it's built) and
-> [extending the tool](docs/development/extending.md) (how to add a target, manifest kind,
-> behavior-DSL construct, or backend).
+## Set up
 
-## 🧭 Core principles
-
-Every change should hold these - they're what keeps the generators consistent:
-
-1. **Never hardcode register names.** `rd`, `rs1`, `rs2`, `sp`, … are not fixed - always resolve
-   them via the `ISARegistry` and the `register_map` built from YAML.
-2. **Use the behavior IR.** All instruction semantics live in the `behavior:` YAML field.
-   Per-target output is *derived* by analyzing that one definition (`BehaviorIR` in
-   `src/isa_archive/compiler/behavior.py`) and lowering it with the language backends in
-   `src/isa_archive/compiler/backends/` (QEMU C/TCG, SystemVerilog, Rust, LLVM SelectionDAG) -
-   never hand-write per-target semantics.
-3. **Strict bit-width validation.** `BehaviorIR` validates that widths match before any code is
-   emitted (e.g. assigning a 64-bit value to a 32-bit register is an error).
-4. **Schema-driven.** Never assume an instruction format - look up the referenced `Schema` to know
-   which fields are opcodes vs. operands.
-5. **Test driven.** Any feature or fix **must** add or update a test in `tests/`.
-6. **Keep generated output byte-stable.** A change not meant to alter output must regenerate the
-   examples byte-identically (capture a baseline, change, regenerate, `diff -rq`).
-
-## 🏗 Architecture
-
-The tool is a validated pipeline: **YAML manifests → loader/models → a validated `Registry` →
-per-target generators** that lower the one `behavior:` via the language backends and render Jinja
-templates, dispatched through `generators/targets.py`. The full picture, module by module, is in
-[docs/development/architecture.md](docs/development/architecture.md).
-
-## 🛠 Development setup
-
-This project uses [uv](https://github.com/astral-sh/uv).
+The project uses [uv](https://github.com/astral-sh/uv).
 
 ```bash
 uv sync                     # install dependencies
 uv run isa-archive --help   # run the CLI
-uv run pytest               # run tests
+uv run pytest               # run the tests
 ```
 
-## ✍️ Extending
+## Rules for every change
 
-How to add a generation target, a manifest kind, a behavior-DSL construct, or a language backend is
-documented in [docs/development/extending.md](docs/development/extending.md). Each guide lists the
-files to touch and an existing feature to copy from.
+1. **Don't hardcode register names.** `rd`, `rs1`, and `sp` are names that a manifest chooses.
+   Resolve them through the `ISARegistry` and its `register_map`.
+2. **Derive semantics from `behavior:`.** Get the parsed form from `ISARegistry.behavior_ir()` and
+   translate it with a backend in `src/isa_archive/compiler/backends/`. Don't write an
+   instruction's semantics by hand for one target.
+3. **Keep widths strict.** `validate_ir` rejects a mismatched assignment, such as a 64-bit value into
+   a 32-bit register. Don't add a backend that truncates without an error.
+4. **Read the schema.** Look up an instruction's `Schema` to find its opcode and operand fields.
+   Don't assume a format.
+5. **Test it.** Every feature and every fix adds or updates a test in `tests/`. If you add a
+   validation rule, also test a manifest that breaks it. `tests/test_registry.py` has examples.
+6. **Keep generated output stable.** If a change isn't meant to alter the output, prove it. Generate
+   the examples before and after your change, then compare the two directories with `diff -rq`.
 
-## ✅ Testing standards
+Run `uv run pytest` before you open a pull request.
 
-We keep a high validation bar.
+## Change the documentation
 
-- **Unit tests:** every model and parser utility has one.
-- **Failure tests:** deliberately "bad" manifests (e.g. in `tests/test_registry.py`) assert the
-  validator catches and reports errors (overlapping bits, decoder collisions, …).
+Everything in `docs/` is for people who use the tool, except `docs/development/`, which is for
+contributors.
 
-Before submitting a PR or finishing a task:
+- Run every command that you document, and paste its real output.
+- Keep the tutorial and its snapshots in `examples/tutorial/pico32-part*/` in step. The tests parse
+  the snapshots, but they don't compare them with the text.
+- Describe what works today. Don't use internal plan names, "phase N", or "tier N". A test rejects
+  them.
+- Keep build commands the same as the scripts in `examples/tutorial/scripts/`.
 
-```bash
-uv run pytest
-```
+## License
 
-## 📚 Documentation changes
-
-User-facing docs live in `docs/` and are written for *users of the library* (the
-`docs/development/` section is the exception - it's for contributors). When you touch them:
-
-- **Run every command you document.** Command blocks and expected output must be real captured
-  output. The tutorial's per-part snapshots live in `examples/tutorial/pico32-part*/` - keep them in
-  sync; `uv run pytest` parses them as a regression check.
-- **No internal roadmap vocabulary** in `docs/` (no plan-item codes, "phase N", "tier N", or "we
-  plan to…"). State what works today and the current boundary, from the user's point of view.
-- **Keep toolchain commands aligned** with the scripts in `examples/tutorial/scripts/`.
-
-## 📜 License
-
-- **Tool:** GNU GPLv3.
-- **Generated output:** owned entirely by you. Provided "as is", without warranty of any kind.
+- The tool is licensed under the GNU GPLv3.
+- Users own the output that they generate. It is provided "as is", without warranty of any kind.
