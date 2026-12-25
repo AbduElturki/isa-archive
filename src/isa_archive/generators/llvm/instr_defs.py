@@ -2,17 +2,108 @@
 pattern, roles) the LLVM TableGen/C++ templates consume."""
 import logging
 import re
+from dataclasses import replace
 from typing import Optional
 
-from ...compiler.behavior import BehaviorIR
 from ...compiler.backends import LLVMDagBackend
 from ...compiler.backends.llvm_dag import DagPattern
-from ...compiler.utils import (build_reg_maps, compute_fixed_fields, build_regfile_shapes,
-                               build_regfile_attrs)
+from ...compiler.utils import compute_fixed_fields
 from ...models.enums import FieldRole
 from .encoding import _get_schema_combined_imm
 
 logger = logging.getLogger("isa_archive.generators")
+
+
+def _operand_info(schema, isa_reg, write_vars: set, cimm: Optional[dict]) -> dict:
+    """Sort a schema's operand fields into outputs, register inputs and immediates.
+
+    Each entry is ``(TableGen operand, structured operand)``; the structured dicts
+    (name + width/signedness) are language-agnostic, for downstream generators
+    (e.g. the C/Rust intrinsics) to map to concrete types.
+    """
+    regs = {r.name: r for r in isa_reg.registers}
+    outs, reg_ins, imm_ins = [], [], []
+    for field in schema.spec.fields:
+        if field.is_fixed_value:
+            continue
+        if field.role == FieldRole.REGISTER:
+            reg = regs.get(field.type or "")
+            entry = (f"{reg.name.upper() if reg else 'GPR'}:${field.name}",
+                     {"name": field.name, "width": reg.width if reg else isa_reg.xlen,
+                      "is_float": reg.is_float if reg else False})
+            (outs if field.name in write_vars else reg_ins).append(entry)
+        elif field.role == FieldRole.IMMEDIATE:
+            if not cimm:
+                imm_ins.append((f"{_imm_type(field)}:${field.name}",
+                                {"name": field.name, "width": field.width,
+                                 "signed": field.is_signed}))
+            elif not imm_ins:
+                # Split immediates → a single combined operand (added once)
+                imm_ins.append((f"{cimm['operand_name']}:$imm",
+                                {"name": "imm", "width": cimm["width"], "signed": True}))
+    return {"outs": outs, "reg_ins": reg_ins, "imm_ins": imm_ins}
+
+
+def _imm_type(field) -> str:
+    """TableGen operand type of an immediate field ("simm12", "uimm5", …)."""
+    return f"{'s' if field.is_signed else 'u'}imm{field.width}"
+
+
+def _infer_pattern(ir, instr_name: str, isa_reg, imm_types: dict, cimm: Optional[dict],
+                   ops: dict, ISA_upper: str) -> tuple[DagPattern, Optional[str]]:
+    """Infer the DAG pattern and brcond condition, dropping either when the
+    instruction's operands don't have the shape TableGen would require."""
+    backend = LLVMDagBackend(
+        ir, xlen=isa_reg.xlen,
+        reg_class_info={r.name: {"class": r.name.upper(), "is_float": r.is_float}
+                        for r in isa_reg.registers},
+        imm_operand_types=imm_types,
+        combined_imm_type=cimm["operand_name"] if cimm else None,
+    )
+    try:
+        result = backend.translate()
+    except Exception as e:
+        logger.warning("%s: instruction '%s': pattern inference failed (%s); using "
+                       "custom lowering", ISA_upper, instr_name, e)
+        return DagPattern(category="custom", notes=["pattern inference failed"]), None
+
+    # Patterns like (brind …) and (ret) don't produce values, so they can't
+    # appear alongside output operands in a TableGen pattern. Clear the pattern
+    # for jump_ind/jump_abs instructions that write a link register, letting
+    # ISelLowering handle them via custom code.
+    if result.category in ("jump_ind", "jump_abs") and ops["outs"]:
+        result = replace(result, dag=None)
+
+    # A TableGen pattern must cover every non-fixed operand; an instruction
+    # with extra operands the behavior never mentions (predicate/hint fields)
+    # would otherwise be a hard TableGen build error. Demote to custom - the
+    # category must drop too, or role inference would bind this instruction
+    # to a role (spill, sp-adjust, …) whose expected operand shape it lacks.
+    if result.dag:
+        operand_names = {op["name"] for group in ops.values() for _, op in group}
+        uncovered = ", ".join(
+            f"${n}" for n in sorted(operand_names - set(re.findall(r"\$(\w+)", result.dag))))
+        if uncovered:
+            logger.warning(
+                "%s: instruction '%s' has operand(s) %s not covered by its "
+                "inferred pattern; using custom lowering",
+                ISA_upper, instr_name, uncovered,
+            )
+            result = replace(
+                result, dag=None, category="custom", op=None, load_width=None,
+                notes=result.notes + [f"operands not covered by inferred pattern: {uncovered}"])
+
+    branch_cond = backend.get_branch_condition() if result.category == "branch" else None
+    # The generated brcond Pat<> assumes the canonical compare-branch shape
+    # (two register sources + one target immediate, no outputs).
+    if branch_cond and (len(ops["outs"]), len(ops["reg_ins"]), len(ops["imm_ins"])) != (0, 2, 1):
+        logger.warning(
+            "%s: branch '%s' does not have the 2-register + 1-immediate "
+            "shape; no brcond pattern generated",
+            ISA_upper, instr_name,
+        )
+        branch_cond = None
+    return result, branch_cond
 
 
 def _build_instr_defs(isa_reg, ISA_upper: str,
@@ -23,17 +114,6 @@ def _build_instr_defs(isa_reg, ISA_upper: str,
     (files that don't form an LLVM register class) are omitted with a warning.
     """
     skip_regfiles = skip_regfiles or set()
-    reg_class_map = {r.name: r.name.upper() for r in isa_reg.registers}
-    reg_class_info = {
-        r.name: {"class": r.name.upper(), "is_float": r.is_float}
-        for r in isa_reg.registers
-    }
-    # Width/float of each register file, keyed by file name - used to populate
-    # the language-agnostic structured operand metadata below (`out_ops`/`in_*`),
-    # which downstream generators (e.g. the C/Rust intrinsics) consume.
-    reg_meta = {r.name: {"width": r.width, "is_float": r.is_float}
-                for r in isa_reg.registers}
-
     instr_defs = []
     for instr_name, instr in isa_reg.instructions.items():
         schema = isa_reg.schemas.get(instr.spec.schema_name)
@@ -51,154 +131,27 @@ def _build_instr_defs(isa_reg, ISA_upper: str,
                            "backend", ISA_upper, instr_name, ", ".join(skipped))
             continue
 
-        reg_map, var_widths = build_reg_maps(schema, isa_reg)
-
         # Immediate operand types from the schema, threaded into the DAG backend
         # so patterns carry the right TableGen operand type directly (no
         # post-hoc string patching). Split-immediate schemas reference the
         # combined operand as `$imm`.
         cimm = _get_schema_combined_imm(schema)
-        imm_types = {
-            field.name: f"{'s' if field.is_signed else 'u'}imm{field.width}"
-            for field in schema.spec.fields
-            if field.role == FieldRole.IMMEDIATE
-        }
-
-        try:
-            ir = BehaviorIR(
-                instr.spec.behavior,
-                register_map=reg_map,
-                var_widths=var_widths,
-                operands=isa_reg.operands,
-                csrs={},
-                regfile_shapes=build_regfile_shapes(isa_reg),
-                regfile_attrs=build_regfile_attrs(isa_reg),
-                behavior_funcs=isa_reg.behavior_funcs,
-            )
-            dag_backend = LLVMDagBackend(
-                ir, xlen=isa_reg.xlen, reg_class_info=reg_class_info,
-                imm_operand_types=imm_types,
-                combined_imm_type=cimm["operand_name"] if cimm else None,
-            )
-            dag_result = dag_backend.translate()
-        except Exception:
-            ir = None
-            dag_backend = None
-            dag_result = DagPattern(category="custom", notes=["behavior parse error"])
-
-        write_vars = ir.write_vars if ir else set()
-
-        outs_parts: list[str] = []
-        reg_ins_parts: list[str] = []  # input registers (build separately for ordering)
-        imm_ins_parts: list[str] = []  # input immediates
-        reg_asm_parts: list[str] = []
-        imm_asm_parts: list[str] = []
-
-        # Language-agnostic structured operands (name + width/signedness), in the
-        # same out-then-reg-then-imm order as the assembly string. Downstream
-        # generators map these to concrete C/Rust types.
-        out_ops: list[dict] = []
-        in_reg_ops: list[dict] = []
-        in_imm_ops: list[dict] = []
-
-        out_asm_parts: list[str] = []
-        for field in schema.spec.fields:
-            if field.is_fixed_value:
-                continue
-            if field.role == FieldRole.REGISTER:
-                reg_class = reg_class_map.get(field.type or "", "GPR")
-                td_operand = f"{reg_class}:${field.name}"
-                meta = reg_meta.get(field.type or "", {"width": isa_reg.xlen, "is_float": False})
-                op_entry = {"name": field.name, "width": meta["width"],
-                            "is_float": meta["is_float"]}
-                if field.name in write_vars:
-                    outs_parts.append(td_operand)
-                    out_asm_parts.append(f"${field.name}")
-                    out_ops.append(op_entry)
-                else:
-                    reg_ins_parts.append(td_operand)
-                    reg_asm_parts.append(f"${field.name}")
-                    in_reg_ops.append(op_entry)
-            elif field.role == FieldRole.IMMEDIATE:
-                if cimm:
-                    # Schema uses split immediates → a single combined operand (added once)
-                    if not imm_ins_parts:
-                        imm_ins_parts.append(f"{cimm['operand_name']}:$imm")
-                        imm_asm_parts.append("$imm")
-                        in_imm_ops.append({"name": "imm", "width": cimm["width"],
-                                           "signed": True})
-                else:
-                    sign = "s" if field.is_signed else "u"
-                    td_operand = f"{sign}imm{field.width}:${field.name}"
-                    imm_ins_parts.append(td_operand)
-                    imm_asm_parts.append(f"${field.name}")
-                    in_imm_ops.append({"name": field.name, "width": field.width,
-                                       "signed": field.is_signed})
+        imm_types = {field.name: _imm_type(field) for field in schema.spec.fields
+                     if field.role == FieldRole.IMMEDIATE}
+        ir = isa_reg.behavior_ir(instr)
+        ops = _operand_info(schema, isa_reg, ir.write_vars, cimm)
+        dag, branch_cond = _infer_pattern(ir, instr_name, isa_reg, imm_types, cimm,
+                                          ops, ISA_upper)
 
         # Registers first, then immediates (matches LLVM convention and Pat<> result order).
         # The destination register(s) lead the assembly string: "add $rd, $rs1, $rs2".
-        ins_parts = reg_ins_parts + imm_ins_parts
-        asm_parts = out_asm_parts + reg_asm_parts + imm_asm_parts
+        ins = ops["reg_ins"] + ops["imm_ins"]
 
         # Fixed fields (opcode / constant / reserved) as binary literals for TableGen.
         fixed_fields: dict[str, str] = {
             field.name: f"0b{val:0{field.width}b}"
             for field, val in compute_fixed_fields(instr, schema, isa_reg)
         }
-
-        branch_cond = None
-        if dag_result.category == "branch" and dag_backend is not None:
-            branch_cond = dag_backend.get_branch_condition()
-
-        # Patterns like (brind …) and (ret) don't produce values, so they can't
-        # appear alongside output operands in a TableGen pattern. Clear the pattern
-        # for jump_ind/jump_abs instructions that write a link register, letting
-        # ISelLowering handle them via custom code.
-        dag_pattern = dag_result.dag
-
-        if dag_result.category in ("jump_ind", "jump_abs") and outs_parts:
-            dag_pattern = None
-
-        dag_category = dag_result.category
-        dag_op = dag_result.op
-        dag_load_width = dag_result.load_width
-        dag_notes = list(dag_result.notes)
-
-        # A TableGen pattern must cover every non-fixed operand; an instruction
-        # with extra operands the behavior never mentions (predicate/hint fields)
-        # would otherwise be a hard TableGen build error. Demote to custom - the
-        # category must drop too, or role inference would bind this instruction
-        # to a role (spill, sp-adjust, …) whose expected operand shape it lacks.
-        if dag_pattern:
-            instr_ops = set(re.findall(r"\$(\w+)", " ".join(outs_parts + ins_parts)))
-            pattern_ops = set(re.findall(r"\$(\w+)", dag_pattern))
-            uncovered = sorted(instr_ops - pattern_ops)
-            if uncovered:
-                logger.warning(
-                    "%s: instruction '%s' has operand(s) %s not covered by its "
-                    "inferred pattern; using custom lowering",
-                    ISA_upper, instr_name, ", ".join(f"${u}" for u in uncovered),
-                )
-                dag_pattern = None
-                dag_category = "custom"
-                dag_op = None
-                dag_load_width = None
-                dag_notes.append(
-                    "operands not covered by inferred pattern: "
-                    + ", ".join(f"${u}" for u in uncovered)
-                )
-
-        # The generated brcond Pat<> assumes the canonical compare-branch shape
-        # (two register sources + one target immediate, no outputs).
-        if branch_cond and not (
-            len(reg_ins_parts) == 2 and len(imm_ins_parts) == 1 and not outs_parts
-        ):
-            logger.warning(
-                "%s: branch '%s' does not have the 2-register + 1-immediate "
-                "shape; no brcond pattern generated",
-                ISA_upper, instr_name,
-            )
-            branch_cond = None
 
         schema_roles = list(schema.spec.compiler.roles) if schema.spec.compiler else []
         instr_roles = list(instr.spec.compiler.roles) if instr.spec.compiler else []
@@ -214,24 +167,24 @@ def _build_instr_defs(isa_reg, ISA_upper: str,
 
         instr_info = {
             "schema": instr.spec.schema_name,
-            "dag_pattern": dag_pattern,
-            "dag_category": dag_category,
-            "dag_load_width": dag_load_width,
-            "dag_load_signed": dag_result.load_signed,
-            "dag_op": dag_op,
-            "dag_is_float": dag_result.is_float,
-            "dag_addr_indexed": dag_result.addr_indexed,
-            "dag_notes": dag_notes,
+            "dag_pattern": dag.dag,
+            "dag_category": dag.category,
+            "dag_load_width": dag.load_width,
+            "dag_load_signed": dag.load_signed,
+            "dag_op": dag.op,
+            "dag_is_float": dag.is_float,
+            "dag_addr_indexed": dag.addr_indexed,
+            "dag_notes": dag.notes,
             "schema_roles": schema_roles,
             "instr_roles": instr_roles,
-            "outs": ", ".join(outs_parts),
-            "ins": ", ".join(ins_parts),
-            "asm_str": ", ".join(asm_parts),
-            "out_ops": out_ops,
-            "in_reg_ops": in_reg_ops,
-            "in_imm_ops": in_imm_ops,
-            "is_terminator": dag_category in ("branch", "jump_ind", "jump_abs"),
-            "is_branch": dag_category == "branch",
+            "outs": ", ".join(td for td, _ in ops["outs"]),
+            "ins": ", ".join(td for td, _ in ins),
+            "asm_str": ", ".join(f"${op['name']}" for _, op in ops["outs"] + ins),
+            "out_ops": [op for _, op in ops["outs"]],
+            "in_reg_ops": [op for _, op in ops["reg_ins"]],
+            "in_imm_ops": [op for _, op in ops["imm_ins"]],
+            "is_terminator": dag.category in ("branch", "jump_ind", "jump_abs"),
+            "is_branch": dag.category == "branch",
             "is_call": is_call,
             "is_return": is_return,
             "fixed_fields": fixed_fields,

@@ -46,7 +46,7 @@ def _ir(behavior, register_map):
 
 def _c(behavior, register_map):
     ir = _ir(behavior, register_map)
-    return QemuCBackend(ir).translate(regfile_shapes=_vec_shapes(), regfile_attrs=_attrs())
+    return QemuCBackend(ir).translate()
 
 
 # ── model ────────────────────────────────────────────────────────────────────
@@ -115,7 +115,7 @@ def test_qemu_float_element_arithmetic_enabled_by_ctype():
     shapes = {"t": (resolve("fp8c"), [4])}
     ir = BehaviorIR("td[0] = ts[0] + ts[1]", register_map={"td": "t", "ts": "t"},
                     var_widths={"td": 32, "ts": 32}, regfile_shapes=shapes)
-    c = QemuCBackend(ir).translate(regfile_shapes=shapes)
+    c = QemuCBackend(ir).translate()
     assert c == "env->t[td][0] = f2u8(u2f8(env->t[ts][0]) + u2f8(env->t[ts][1]));"
 
 

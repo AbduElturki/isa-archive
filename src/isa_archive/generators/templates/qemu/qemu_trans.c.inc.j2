@@ -40,7 +40,7 @@ void {{ isa_name | lower | replace("-", "_") }}_translate_init(void) {
 }
 
 {% for instr in instructions.values() %}
-{%- set info = instr | qemu_info(isa_reg) -%}
+{%- set info = qemu_info[instr.metadata.name] -%}
 {%- set fn = instr.metadata.name | lower | replace("-", "_") %}
 /* {{ instr.metadata.name }}{% if instr.spec.description %}: {{ instr.spec.description }}{% endif %}
  * Lowered {% if info.tcg_code %}inline with native TCG ops{% else %}via the {{ fn }} helper{% endif %}. */

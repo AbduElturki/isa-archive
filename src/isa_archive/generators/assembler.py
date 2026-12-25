@@ -2,8 +2,6 @@ import logging
 import pathlib
 from ..compiler.loader import Registry, ISARegistry
 from ..models.enums import FieldRole
-from ..compiler.behavior import BehaviorIR
-from ..compiler.utils import build_reg_maps
 from .base import make_jinja_env, prepare_output_dir, write_generated
 
 logger = logging.getLogger("isa_archive.generators")
@@ -93,20 +91,7 @@ def _build_instr_info(instr, schema, isa_reg: ISARegistry) -> dict:
         if f.role == FieldRole.IMMEDIATE
     )
 
-    # Detect PC-modification via BehaviorIR
-    reg_map, var_widths = build_reg_maps(schema, isa_reg)
-    try:
-        ir = BehaviorIR(
-            instr.spec.behavior,
-            register_map=reg_map,
-            var_widths=var_widths,
-            operands=isa_reg.operands,
-            csrs={},
-            behavior_funcs=isa_reg.behavior_funcs,
-        )
-        modifies_pc = ir.modifies_pc
-    except Exception:
-        modifies_pc = False
+    modifies_pc = isa_reg.behavior_ir(instr).modifies_pc
 
     exec_type = instr.spec.exec_type or ""
     is_mem_load = "mem_load" in exec_type

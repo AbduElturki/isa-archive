@@ -332,3 +332,36 @@ def test_duplicate_definition_warns(tmp_path, caplog):
         reg = load_isa(str(tmp_path / "isa.yaml"))
     assert any("defined more than once" in r.message for r in caplog.records)
     assert "ADD" in reg.instructions
+
+
+def test_branch_reading_csr_stays_pc_relative():
+    # The assembler used to analyze behaviors without the CSR table and treat the
+    # resulting error as "not a branch", dropping PC-relative label handling.
+    from pathlib import Path
+    from isa_archive.compiler.loader import load_isa
+    from isa_archive.generators.assembler import _build_instr_info
+    root = Path(__file__).parent.parent / "examples/tutorial/pico32-part4/sys/isa.yaml"
+    isa = load_isa(str(root))
+    beq = isa.instructions["BEQ"]
+    beq.spec.behavior = "t = csr.cycle\n" + beq.spec.behavior
+    isa.validate()
+    info = _build_instr_info(beq, isa.schemas[beq.spec.schema_name], isa)
+    assert info["is_pc_relative"]
+
+
+def test_generators_handle_csr_read_through_temporary(tmp_path):
+    from pathlib import Path
+    from isa_archive.generators.llvm import _build_instr_defs
+    from isa_archive.generators.sv import generate_verilog
+    root = Path(__file__).parent.parent / "examples/tutorial/pico32-part4"
+    registry = Registry()
+    isa = load_isa(str(root / "sys/isa.yaml"), registry)
+    add = isa.instructions["ADD"]
+    add.spec.behavior = "t = csr.cycle\nrd = t"
+    isa.validate()
+    info = dict(_build_instr_defs(isa, "TEST"))["ADD"]
+    assert [op["name"] for op in info["out_ops"]] == ["rd"]
+    # The example uArch targets the base ISA; point it at the CSR extension.
+    load_uarch(str(root / "uarch.yaml"), registry).isa = isa
+    generate_verilog(registry, str(tmp_path))
+    assert "not modeled" in (tmp_path / "pico32-tiny_IntegerALU.sv").read_text()
