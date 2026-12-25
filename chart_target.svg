@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 540" role="img" aria-labelledby="t">
+<title id="t">ISA-Archive generates seven kinds of output from one set of YAML manifests</title>
+<style>
+.h{font:600 29px Georgia,"Times New Roman",serif;font-variant:small-caps;letter-spacing:.5px}
+.s{font:600 14.5px system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif}
+.i{fill:none;stroke:#fbf9f1;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+text{fill:#1f2933}
+</style>
+<rect width="1000" height="540" rx="10" fill="#fbf9f1"/>
+<path transform="translate(500 235) rotate(-114.1)" fill="#1f2933" d="M76-5H124.2V-12L138.2 0L124.2 12V5H76Z"/>
+<g transform="translate(424 65)"><circle r="38" fill="#1f2933"/><g class="i"><path d="M-10-15H5L11-9V15H-10Z"/><path d="M5-15V-9H11"/><path d="M-5-2H6M-5 4H6M-5 10H2"/></g></g>
+<text class="h" x="373" y="64" text-anchor="end">Documentation</text>
+<text class="s" x="373" y="85" text-anchor="end">Markdown, HTML, and PDF</text>
+<path transform="translate(500 235) rotate(-65.9)" fill="#1f2933" d="M76-5H124.2V-12L138.2 0L124.2 12V5H76Z"/>
+<g transform="translate(576 65)"><circle r="38" fill="#1f2933"/><g class="i"><rect x="-16" y="-13" width="32" height="21" rx="2"/><path d="M-7 14H7M0 8V14"/><path d="M-4-8L6-2.5L-4 3Z" fill="#fbf9f1"/></g></g>
+<text class="h" x="627" y="56" text-anchor="start">QEMU</text>
+<text class="s" x="627" y="77" text-anchor="start">Functional simulator,</text>
+<text class="s" x="627" y="95" text-anchor="start">DecodeTree, and TCG helpers</text>
+<path transform="translate(500 235) rotate(-165.1)" fill="#1f2933" d="M76-5H124.3V-12L138.3 0L124.3 12V5H76Z"/>
+<g transform="translate(320 187)"><circle r="38" fill="#1f2933"/><g class="i"><path d="M-5-7A9 9 0 1 0-5 7M3-4V4M-1 0H7M15-4V4M11 0H19" transform="translate(-1 0)"/></g></g>
+<text class="h" x="269" y="186" text-anchor="end">C++ Headers</text>
+<text class="s" x="269" y="207" text-anchor="end">ISA description headers</text>
+<path transform="translate(500 235) rotate(-14.9)" fill="#1f2933" d="M76-5H124.3V-12L138.3 0L124.3 12V5H76Z"/>
+<g transform="translate(680 187)"><circle r="38" fill="#1f2933"/><g class="i"><path d="M0-15L16-7L0 1L-16-7Z"/><path d="M-16 0L0 8L16 0M-16 7L0 15L16 7"/></g></g>
+<text class="h" x="731" y="186" text-anchor="start">LLVM</text>
+<text class="s" x="731" y="207" text-anchor="start">Backend and TableGen</text>
+<path transform="translate(500 235) rotate(143.4)" fill="#1f2933" d="M76-5H122.4V-12L136.4 0L122.4 12V5H76Z"/>
+<g transform="translate(352 345)"><circle r="38" fill="#1f2933"/><g class="i"><path d="M-9-8L-17 0L-9 8M9-8L17 0L9 8M4-12L-4 12"/></g></g>
+<text class="h" x="301" y="344" text-anchor="end">Intrinsics</text>
+<text class="s" x="301" y="365" text-anchor="end">C and Rust inline assembly</text>
+<path transform="translate(500 235) rotate(36.6)" fill="#1f2933" d="M76-5H122.4V-12L136.4 0L122.4 12V5H76Z"/>
+<g transform="translate(648 345)"><circle r="38" fill="#1f2933"/><g class="i"><rect x="-17" y="-13" width="34" height="26" rx="3"/><path d="M-10-5L-4 0L-10 5M0 6H9"/></g></g>
+<text class="h" x="699" y="336" text-anchor="start">Assembler</text>
+<text class="s" x="699" y="357" text-anchor="start">Standalone assembler</text>
+<text class="s" x="699" y="375" text-anchor="start">and linker script</text>
+<path transform="translate(500 235) rotate(90.0)" fill="#1f2933" d="M76-5H123.0V-12L137.0 0L123.0 12V5H76Z"/>
+<g transform="translate(500 420)"><circle r="38" fill="#1f2933"/><g class="i"><rect x="-11" y="-11" width="22" height="22" rx="2"/><rect x="-4" y="-4" width="8" height="8"/><path d="M-6-17V-11M0-17V-11M6-17V-11M-6 11V17M0 11V17M6 11V17M-17-6H-11M-17 0H-11M-17 6H-11M11-6H17M11 0H17M11 6H17"/></g></g>
+<text class="h" x="500" y="489" text-anchor="middle">SystemVerilog</text>
+<text class="s" x="500" y="510" text-anchor="middle">Datapath and RTL skeleton</text>
+<circle cx="500" cy="235" r="80" fill="#1f2933"/>
+<g class="i" transform="translate(500 221) scale(2.1)" style="stroke-width:1.4"><path d="M-10-15H5L11-9V15H-10Z"/><path d="M5-15V-9H11"/></g>
+<rect x="469" y="216" width="66" height="27" rx="5" fill="#fbf9f1"/>
+<text x="502" y="236" text-anchor="middle" style="font:700 19px system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">YAML</text>
+<text x="500" y="280" text-anchor="middle" style="font:600 16px Georgia,'Times New Roman',serif;font-variant:small-caps;fill:#fbf9f1">Project / ISA</text>
+</svg>
